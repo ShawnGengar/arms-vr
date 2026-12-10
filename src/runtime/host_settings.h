@@ -86,6 +86,7 @@ struct HostSettings {
 
 struct LaunchCliArgs {
     std::filesystem::path extracted = "extracted";
+    std::filesystem::path data_dir;  // optional --data <dir> override (otherwise RECOMPLAUNCHER_DATA or CWD)
     bool keep_going = false;
     bool vr_mode = false;
     bool no_launcher = false;
@@ -154,6 +155,8 @@ std::string serialize_host_settings(const HostSettings& s);
 HostSettings parse_host_settings(std::string_view ini_text);
 
 // File I/O helpers (atomic write via temp file + replace).
+void set_host_data_dir(const std::filesystem::path& dir);
+std::filesystem::path host_data_dir();  // --data override, then RECOMPLAUNCHER_DATA, else empty (legacy CWD)
 std::filesystem::path default_settings_path();
 bool load_host_settings_from_file(const std::filesystem::path& path, HostSettings& out);
 bool save_host_settings_to_file(const std::filesystem::path& path, const HostSettings& s);

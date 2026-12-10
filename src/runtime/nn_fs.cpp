@@ -2,6 +2,7 @@
 // mount (<extracted>/../save, created on demand) for the single local user. Every call runs under the
 // module mutex set in register_nn_fs.
 #include "runtime/nn_fs.h"
+#include "runtime/host_settings.h"
 
 #include <algorithm>
 #include <io.h>
@@ -245,7 +246,8 @@ void register_nn_fs(HleTable& t, const std::string& romfs_dir) {
     static std::mutex lock;  // host state shared by all guest threads
     t.serialize = &lock;
     g_fs.romfs_dir = romfs_dir;
-    g_fs.save_dir = fs::path(romfs_dir).parent_path() / "save";  // extracted/save, next to extracted/romfs
+    const fs::path data_dir = host_data_dir();
+    g_fs.save_dir = data_dir.empty() ? (fs::path(romfs_dir).parent_path() / "save") : (data_dir / "save");
     t.add("_ZN2nn2fs22QueryMountRomCacheSizeEPm", query_mount_rom_cache_size);
     t.add("_ZN2nn2fs8MountRomEPKcPvm", mount_rom);
     t.add("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", mount_save_data);

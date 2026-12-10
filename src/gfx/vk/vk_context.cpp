@@ -1,4 +1,5 @@
 #include "gfx/vk/vk_context.h"
+#include "runtime/host_settings.h"
 
 #include <atomic>
 #include <chrono>
@@ -43,6 +44,9 @@ std::string resolve_pipeline_cache_path() {
     if (const char* env = std::getenv("ARMSVR_PIPELINE_CACHE")) {
         if (!env[0] || std::strcmp(env, "0") == 0 || std::strcmp(env, "none") == 0) return {};
         return env;
+    }
+    if (const std::filesystem::path data = host_data_dir(); !data.empty()) {
+        return (data / "cache" / "vk_pipeline.bin").string();
     }
     return "cache/vk_pipeline.bin";
 }

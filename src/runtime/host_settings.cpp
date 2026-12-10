@@ -121,7 +121,12 @@ struct GlobalSettingsState {
         if (loaded) return;
         loaded = true;
         HostSettings from_disk{};
-        if (load_host_settings_from_file(default_settings_path(), from_disk)) settings = std::move(from_disk);
+        if (load_host_settings_from_file(default_settings_path(), from_disk)) {
+            settings = std::move(from_disk);
+        } else if (const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
+                   mode && to_lower_ascii(trim_sv(mode)) == "bigpicture") {
+            settings.window_mode = WindowMode::Borderless;
+        }
         sync_atomics_locked();
     }
 };
@@ -249,7 +254,13 @@ ControllerStyle controller_style_from_string(std::string_view s) {
 
 ControllerStyle resolve_controller_style(ControllerStyle pref, bool vr_active, bool xinput_connected) {
     if (pref != ControllerStyle::Auto) return pref;
-    return (vr_active || xinput_connected) ? ControllerStyle::XboxQuest3 : ControllerStyle::Nintendo;
+    if (vr_active) return ControllerStyle::XboxQuest3;
+    if (const char* pad = std::getenv("RECOMPLAUNCHER_PAD"); pad && pad[0]) {
+        const std::string low = to_lower_ascii(trim_sv(pad));
+        if (low == "playstation") return ControllerStyle::PlayStation;
+        if (low == "xbox") return ControllerStyle::XboxQuest3;
+    }
+    return xinput_connected ? ControllerStyle::XboxQuest3 : ControllerStyle::Nintendo;
 }
 
 const char* target_fps_to_string(TargetFps fps) {
@@ -286,6 +297,14 @@ LaunchCliArgs parse_launch_cli_args(int argc, const char* const* argv) {
         else if (arg == "--launcher") {
             out.force_launcher = true;
             out.no_launcher = false;
+        } else if (arg == "--game" && i + 1 < argc && argv[i + 1]) {
+            out.extracted = std::filesystem::path(argv[++i]);
+        } else if (arg.starts_with("--game=") && arg.size() > 7) {
+            out.extracted = std::filesystem::path(arg.substr(7));
+        } else if (arg == "--data" && i + 1 < argc && argv[i + 1]) {
+            out.data_dir = std::filesystem::path(argv[++i]);
+        } else if (arg.starts_with("--data=") && arg.size() > 7) {
+            out.data_dir = std::filesystem::path(arg.substr(7));
         } else if (!arg.empty()) {
             out.extracted = std::filesystem::path(arg);
         }
@@ -367,8 +386,35 @@ HostSettings parse_host_settings(std::string_view ini_text) {
     return out;
 }
 
+namespace {
+std::mutex g_data_dir_mu;
+std::filesystem::path g_data_dir_override;
+}  // namespace
+
+void set_host_data_dir(const std::filesystem::path& dir) {
+    {
+        std::lock_guard<std::mutex> lk(g_data_dir_mu);
+        g_data_dir_override = dir;
+    }
+    auto& gs = global_state();
+    std::lock_guard<std::mutex> lk(gs.mu);
+    gs.loaded = false;
+    gs.initialized_fast.store(false, std::memory_order_release);
+}
+
+std::filesystem::path host_data_dir() {
+    {
+        std::lock_guard<std::mutex> lk(g_data_dir_mu);
+        if (!g_data_dir_override.empty()) return g_data_dir_override;
+    }
+    if (const char* env_data = std::getenv("RECOMPLAUNCHER_DATA"); env_data && env_data[0])
+        return std::filesystem::path(env_data);
+    return {};
+}
+
 std::filesystem::path default_settings_path() {
     if (const char* p = std::getenv("ARMSVR_INI_PATH"); p && p[0]) return std::filesystem::path(p);
+    if (const std::filesystem::path data = host_data_dir(); !data.empty()) return data / "arms_vr.ini";
     return std::filesystem::path("arms_vr.ini");
 }
 

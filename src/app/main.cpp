@@ -115,8 +115,11 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
 
 int main(int argc, char** argv) {
     LaunchCliArgs cli = parse_launch_cli_args(argc, argv);
+    if (!cli.data_dir.empty()) set_host_data_dir(cli.data_dir);
     if (!cli.force_launcher) {
         if (const char* env_nl = std::getenv("ARMSVR_NO_LAUNCHER"); env_nl && env_nl[0] == '1')
+            cli.no_launcher = true;
+        if (const char* env_rl = std::getenv("RECOMPLAUNCHER"); env_rl && env_rl[0] == '1')
             cli.no_launcher = true;
     }
 

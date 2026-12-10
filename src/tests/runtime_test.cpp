@@ -626,6 +626,20 @@ static void host_settings_ini_and_audio_pref_tests() {
         const char* argv2[] = {"arms_vr.exe", "--no-launcher", "--launcher", "--keep-going"};
         const LaunchCliArgs c2 = parse_launch_cli_args(4, argv2);
         CHECK(!c2.no_launcher && c2.force_launcher && c2.keep_going && !c2.vr_mode && c2.extracted == "extracted");
+
+        const char* argv3[] = {"arms_vr.exe", "--game", "D:/ARMS_extracted", "--data", "D:/recompdata", "--no-launcher"};
+        const LaunchCliArgs c3 = parse_launch_cli_args(6, argv3);
+        CHECK(c3.no_launcher && c3.extracted == "D:/ARMS_extracted" && c3.data_dir == "D:/recompdata");
+
+        const char* argv4[] = {"arms_vr.exe", "--game=E:/arms", "--data=E:/data"};
+        const LaunchCliArgs c4 = parse_launch_cli_args(3, argv4);
+        CHECK(c4.extracted == "E:/arms" && c4.data_dir == "E:/data");
+
+        set_host_data_dir("recompdata_test");
+        CHECK(host_data_dir() == "recompdata_test");
+        CHECK(default_settings_path() == (std::filesystem::path("recompdata_test") / "arms_vr.ini"));
+        set_host_data_dir({});
+        CHECK(default_settings_path() == std::filesystem::path("arms_vr.ini"));
     }
 
     // Preferred audio device state works cleanly with WASAPI disabled (no hardware opened in test).
