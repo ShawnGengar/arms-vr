@@ -1,0 +1,52 @@
+# File di gioco originali, chiavi e output estratti (asset proprietari)
+/nsp/
+/extracted/
+/src/recomp/generated/
+/docs/decomp/
+
+# Artefatti binari/asset di gioco sparsi
+*.nsp
+*.xci
+*.nca
+*.nso
+*.nro
+*.elf
+*.tik
+*.cert
+*.keys
+*.szs
+*.bars
+*.bfsar
+*.bfstm
+*.bntx
+*.sarc
+
+# Toolchain e strumenti esterni locali (Ghidra, llvm-mingw, hactool, nx2elf, ecc.)
+/Tools/
+
+# Directory di build, cache e pacchetti release
+/build/
+/build-*/
+/dist/
+/out/
+/cache/
+shader_dump/
+
+# Configurazione locale, log, dump e appunti operativi
+/arms_vr.ini
+/CLAUDE.md
+/AGENTS.md
+*.log
+*.err
+*.out
+frame_*.ppm
+*.ppm
+*.png
+
+# Cache Python e IDE
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+.vs/
+CMakeUserPresets.json
