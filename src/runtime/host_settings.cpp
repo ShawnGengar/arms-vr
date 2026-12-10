@@ -293,6 +293,7 @@ LaunchCliArgs parse_launch_cli_args(int argc, const char* const* argv) {
         const std::string_view arg(argv[i]);
         if (arg == "--keep-going") out.keep_going = true;
         else if (arg == "--vr") out.vr_mode = true;
+        else if (arg == "--prepare") out.prepare = true;
         else if (arg == "--no-launcher") out.no_launcher = true;
         else if (arg == "--launcher") {
             out.force_launcher = true;
@@ -305,6 +306,18 @@ LaunchCliArgs parse_launch_cli_args(int argc, const char* const* argv) {
             out.data_dir = std::filesystem::path(argv[++i]);
         } else if (arg.starts_with("--data=") && arg.size() > 7) {
             out.data_dir = std::filesystem::path(arg.substr(7));
+        } else if (arg == "--update" && i + 1 < argc && argv[i + 1]) {
+            out.update_nsp = std::filesystem::path(argv[++i]);
+        } else if (arg.starts_with("--update=") && arg.size() > 9) {
+            out.update_nsp = std::filesystem::path(arg.substr(9));
+        } else if (arg == "--prod-keys" && i + 1 < argc && argv[i + 1]) {
+            out.prod_keys = std::filesystem::path(argv[++i]);
+        } else if (arg.starts_with("--prod-keys=") && arg.size() > 12) {
+            out.prod_keys = std::filesystem::path(arg.substr(12));
+        } else if (arg == "--title-keys" && i + 1 < argc && argv[i + 1]) {
+            out.title_keys = std::filesystem::path(argv[++i]);
+        } else if (arg.starts_with("--title-keys=") && arg.size() > 13) {
+            out.title_keys = std::filesystem::path(arg.substr(13));
         } else if (!arg.empty()) {
             out.extracted = std::filesystem::path(arg);
         }

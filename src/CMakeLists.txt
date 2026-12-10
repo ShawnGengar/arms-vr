@@ -53,8 +53,9 @@ add_library(armsvr_runtime STATIC
   runtime/nn_hid.cpp
   runtime/desktop_input.cpp
   runtime/host_settings.cpp
-  runtime/icon_remap.cpp)
-target_link_libraries(armsvr_runtime PUBLIC armsvr_core ole32)
+  runtime/icon_remap.cpp
+  runtime/switch_extract.cpp)
+target_link_libraries(armsvr_runtime PUBLIC armsvr_core ole32 bcrypt)
 
 # Output of src/tools/recomp/recomp.py (falls back to an empty table if it has not run yet).
 file(GLOB ARMSVR_RECOMP_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/recomp/generated/*.cpp)
@@ -119,7 +120,7 @@ endif()
 add_executable(arms_vr app/main.cpp app/launcher.cpp)
 add_executable(shader_check tools/shader_check.cpp)
 target_link_libraries(shader_check PRIVATE armsvr_nvn)
-target_link_libraries(arms_vr PRIVATE armsvr_recomp armsvr_vr armsvr_nvn comctl32 dwmapi)
+target_link_libraries(arms_vr PRIVATE armsvr_recomp armsvr_vr armsvr_nvn comctl32 comdlg32 dwmapi)
 
 enable_testing()
 set(ARMSVR_MAIN_ELF "${PROJECT_SOURCE_DIR}/../extracted/exefs/main.elf" CACHE FILEPATH "main.elf used by the loader test (skipped if missing)")

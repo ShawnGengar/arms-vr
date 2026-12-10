@@ -10,12 +10,132 @@ namespace armsvr {
 namespace {
 
 constexpr std::uint32_t PT_LOAD = 1, SHT_RELA = 4, SHT_DYNAMIC = 6, SHT_DYNSYM = 11;
-constexpr std::int64_t DT_INIT_ARRAY = 25, DT_INIT_ARRAYSZ = 27;
+constexpr std::int64_t DT_PLTRELSZ = 2, DT_HASH = 4, DT_STRTAB = 5, DT_SYMTAB = 6, DT_RELA = 7, DT_RELASZ = 8,
+                       DT_STRSZ = 10, DT_JMPREL = 23, DT_INIT_ARRAY = 25, DT_INIT_ARRAYSZ = 27;
 constexpr std::uint32_t R_ABS64 = 257, R_GLOB_DAT = 1025, R_JUMP_SLOT = 1026, R_RELATIVE = 1027;
 
 template <class T> bool get(const std::vector<std::uint8_t>& f, std::uint64_t off, T& out) {
     if (off > f.size() || sizeof(T) > f.size() - off) return false;
     std::memcpy(&out, f.data() + off, sizeof(T));
+    return true;
+}
+
+bool lz4_decompress_block(const std::uint8_t* src, std::size_t src_len, std::uint8_t* dst, std::size_t dst_len) {
+    std::size_t si = 0, di = 0;
+    while (si < src_len) {
+        const std::uint8_t tok = src[si++];
+        std::size_t lit = tok >> 4;
+        if (lit == 15) {
+            while (si < src_len) {
+                const std::uint8_t b = src[si++];
+                lit += b;
+                if (b != 255) break;
+            }
+        }
+        if (si + lit > src_len || di + lit > dst_len) return false;
+        if (lit) std::memcpy(dst + di, src + si, lit);
+        si += lit;
+        di += lit;
+        if (si >= src_len) break;
+        if (si + 2 > src_len) return false;
+        const std::size_t off = static_cast<std::size_t>(src[si]) | (static_cast<std::size_t>(src[si + 1]) << 8);
+        si += 2;
+        if (off == 0 || off > di) return false;
+        std::size_t mlen = (tok & 0xF) + 4;
+        if ((tok & 0xF) == 15) {
+            while (si < src_len) {
+                const std::uint8_t b = src[si++];
+                mlen += b;
+                if (b != 255) break;
+            }
+        }
+        if (di + mlen > dst_len) return false;
+        for (std::size_t k = 0; k < mlen; ++k) dst[di + k] = dst[di - off + k];
+        di += mlen;
+    }
+    return di == dst_len;
+}
+
+struct NsoDynamic {
+    std::vector<std::uint8_t> image;  // decompressed flat image [0 .. data_end)
+    std::uint64_t mem_end = 0;        // including .bss
+    std::uint64_t symtab = 0, strtab = 0, strsz = 0, sym_count = 0;
+    std::uint64_t rela = 0, relasz = 0, jmprel = 0, pltrelsz = 0;
+    std::uint64_t init_array = 0, init_arraysz = 0;
+};
+
+bool unpack_nso0(const std::vector<std::uint8_t>& f, NsoDynamic& out, std::string& error) {
+    if (f.size() < 0x100 || std::memcmp(f.data(), "NSO0", 4) != 0) return error = "not an NSO0 file", false;
+    std::uint32_t flags = 0, bss_size = 0;
+    get(f, 0x0C, flags);
+    get(f, 0x3C, bss_size);
+    struct SegSpec {
+        std::uint32_t foff, moff, dsz, csz;
+        bool compressed;
+    };
+    SegSpec segs[3]{};
+    const std::uint64_t hdr_offs[3] = {0x10, 0x20, 0x30};
+    const std::uint64_t csz_offs[3] = {0x60, 0x64, 0x68};
+    std::uint64_t img_end = 0;
+    for (int i = 0; i < 3; ++i) {
+        get(f, hdr_offs[i] + 0, segs[i].foff);
+        get(f, hdr_offs[i] + 4, segs[i].moff);
+        get(f, hdr_offs[i] + 8, segs[i].dsz);
+        get(f, csz_offs[i], segs[i].csz);
+        segs[i].compressed = (flags & (1u << i)) != 0;
+        const std::uint64_t src_sz = segs[i].compressed ? segs[i].csz : segs[i].dsz;
+        if (static_cast<std::uint64_t>(segs[i].foff) + src_sz > f.size())
+            return error = "truncated NSO0 segment", false;
+        img_end = std::max(img_end, static_cast<std::uint64_t>(segs[i].moff) + segs[i].dsz);
+    }
+    out.image.assign(img_end, 0);
+    for (int i = 0; i < 3; ++i) {
+        if (segs[i].dsz == 0) continue;
+        if (segs[i].compressed) {
+            if (!lz4_decompress_block(f.data() + segs[i].foff, segs[i].csz, out.image.data() + segs[i].moff,
+                                      segs[i].dsz))
+                return error = "NSO0 LZ4 decompression failed", false;
+        } else {
+            std::memcpy(out.image.data() + segs[i].moff, f.data() + segs[i].foff, segs[i].dsz);
+        }
+    }
+    out.mem_end = img_end + bss_size;
+
+    std::uint32_t mod0_off = 0;
+    if (!get(out.image, 4, mod0_off) || mod0_off + 8 > out.image.size() ||
+        std::memcmp(out.image.data() + mod0_off, "MOD0", 4) != 0)
+        return error = "missing MOD0 header in NSO0", false;
+    std::int32_t dyn_rel = 0;
+    get(out.image, mod0_off + 4, dyn_rel);
+    const std::int64_t dyn_signed = static_cast<std::int64_t>(mod0_off) + dyn_rel;
+    if (dyn_signed < 0 || static_cast<std::uint64_t>(dyn_signed) >= out.image.size())
+        return error = "invalid MOD0 dynamic offset", false;
+
+    std::uint64_t dt_hash = 0;
+    for (std::uint64_t o = static_cast<std::uint64_t>(dyn_signed); o + 16 <= out.image.size(); o += 16) {
+        std::int64_t tag = 0;
+        std::uint64_t val = 0;
+        get(out.image, o, tag);
+        get(out.image, o + 8, val);
+        if (tag == 0) break;
+        if (tag == DT_SYMTAB) out.symtab = val;
+        else if (tag == DT_STRTAB) out.strtab = val;
+        else if (tag == DT_STRSZ) out.strsz = val;
+        else if (tag == DT_RELA) out.rela = val;
+        else if (tag == DT_RELASZ) out.relasz = val;
+        else if (tag == DT_JMPREL) out.jmprel = val;
+        else if (tag == DT_PLTRELSZ) out.pltrelsz = val;
+        else if (tag == DT_INIT_ARRAY) out.init_array = val;
+        else if (tag == DT_INIT_ARRAYSZ) out.init_arraysz = val;
+        else if (tag == DT_HASH) dt_hash = val;
+    }
+    if (dt_hash != 0 && dt_hash + 8 <= out.image.size()) {
+        std::uint32_t nchain = 0;
+        get(out.image, dt_hash + 4, nchain);
+        out.sym_count = nchain;
+    } else if (out.strtab > out.symtab) {
+        out.sym_count = (out.strtab - out.symtab) / 24;
+    }
     return true;
 }
 
@@ -60,6 +180,29 @@ private:
         std::ifstream in(path, std::ios::binary);
         if (!in) return;
         sdk_.assign(std::istreambuf_iterator<char>(in), {});
+        if (sdk_.size() >= 0x100 && std::memcmp(sdk_.data(), "NSO0", 4) == 0) {
+            NsoDynamic nso;
+            std::string err;
+            if (!unpack_nso0(sdk_, nso, err)) return;
+            sdk_ = std::move(nso.image);
+            for (std::uint64_t idx = 0; idx < nso.sym_count; ++idx) {
+                const std::uint64_t so = nso.symtab + idx * 24ull;
+                std::uint32_t name_off;
+                std::uint8_t info;
+                std::uint16_t shndx;
+                std::uint64_t value, sz;
+                if (!get(sdk_, so, name_off) || !get(sdk_, so + 4, info) || !get(sdk_, so + 6, shndx) ||
+                    !get(sdk_, so + 8, value) || !get(sdk_, so + 16, sz))
+                    continue;
+                if (shndx == 0 || (info & 0xF) != 1 || sz == 0 || nso.strtab + name_off >= sdk_.size()) continue;
+                if (value + sz <= sdk_.size()) {
+                    const char* p = reinterpret_cast<const char*>(sdk_.data() + nso.strtab + name_off);
+                    objects_.emplace(std::string(p, strnlen(p, sdk_.size() - (nso.strtab + name_off))),
+                                     std::make_pair(value, sz));
+                }
+            }
+            return;
+        }
         std::uint64_t phoff, shoff;
         std::uint16_t phnum, shentsize, shnum;
         if (sdk_.size() < 64 || !get(sdk_, 0x20, phoff) || !get(sdk_, 0x28, shoff) || !get(sdk_, 0x38, phnum) ||
@@ -118,8 +261,85 @@ std::optional<LoadedImage> load_main_elf(const std::filesystem::path& path, Gues
     std::ifstream in(path, std::ios::binary);
     if (!in) return error = "cannot open " + path.string(), std::nullopt;
     std::vector<std::uint8_t> f((std::istreambuf_iterator<char>(in)), {});
+    if (f.size() >= 0x100 && std::memcmp(f.data(), "NSO0", 4) == 0) {
+        NsoDynamic nso;
+        if (!unpack_nso0(f, nso, error)) return std::nullopt;
+        DataImports data(mem, sdk_elf);
+        LoadedImage img;
+        img.base = kMainBase;
+        img.end = kMainBase + nso.mem_end;
+        if (!mem.commit(kMainBase, nso.mem_end)) return error = "cannot commit NSO0 image", std::nullopt;
+        std::memcpy(mem.host(kMainBase), nso.image.data(), nso.image.size());
+
+        auto sym_name = [&](std::uint32_t name_off) {
+            if (nso.strtab + name_off >= nso.image.size()) return std::string();
+            const char* p = reinterpret_cast<const char*>(nso.image.data() + nso.strtab + name_off);
+            return std::string(p, strnlen(p, nso.image.size() - (nso.strtab + name_off)));
+        };
+        for (std::uint64_t idx = 0; idx < nso.sym_count; ++idx) {
+            const std::uint64_t so = nso.symtab + idx * 24ull;
+            std::uint32_t name_off = 0;
+            std::uint16_t shndx = 0;
+            std::uint64_t value = 0;
+            if (!get(nso.image, so, name_off) || !get(nso.image, so + 6, shndx) || !get(nso.image, so + 8, value))
+                continue;
+            if (shndx != 0 && name_off != 0) img.exports[sym_name(name_off)] = kMainBase + value;
+        }
+        std::set<std::string> unimplemented;
+        const std::pair<std::uint64_t, std::uint64_t> rela_tables[2] = {
+            {nso.rela, nso.relasz},
+            {nso.jmprel, nso.pltrelsz},
+        };
+        for (const auto& [rtab, rsz] : rela_tables) {
+            if (rtab == 0 || rsz == 0) continue;
+            for (std::uint64_t o = rtab; o + 24 <= rtab + rsz; o += 24) {
+                std::uint64_t r_off = 0, r_info = 0;
+                std::int64_t addend = 0;
+                if (!get(nso.image, o, r_off) || !get(nso.image, o + 8, r_info) || !get(nso.image, o + 16, addend))
+                    return error = "truncated NSO0 relocation", std::nullopt;
+                const std::uint32_t type = static_cast<std::uint32_t>(r_info);
+                const std::uint32_t sym = static_cast<std::uint32_t>(r_info >> 32);
+                const GuestAddr where = kMainBase + r_off;
+                if (where < kMainBase || where + 8 > img.end) return error = "relocation outside the image", std::nullopt;
+                if (type == R_RELATIVE) {
+                    mem.write<std::uint64_t>(where, kMainBase + addend);
+                    ++img.relative_relocs;
+                    continue;
+                }
+                if (type != R_ABS64 && type != R_GLOB_DAT && type != R_JUMP_SLOT) continue;
+                const std::uint64_t so = nso.symtab + sym * 24ull;
+                std::uint32_t name_off = 0;
+                std::uint8_t sym_info = 0;
+                std::uint16_t shndx = 0;
+                std::uint64_t value = 0;
+                if (!get(nso.image, so, name_off) || !get(nso.image, so + 4, sym_info) || !get(nso.image, so + 6, shndx) ||
+                    !get(nso.image, so + 8, value) || nso.strtab + name_off >= nso.image.size())
+                    return error = "bad NSO0 dynamic symbol", std::nullopt;
+                GuestAddr target;
+                if (shndx != 0) {
+                    target = kMainBase + value;
+                } else {
+                    const std::string name = sym_name(name_off);
+                    if (auto d = data.resolve(name, (sym_info & 0xF) == 1)) {
+                        target = *d;
+                    } else {
+                        target = hle.resolve(name);
+                        if (!hle.implemented(target)) unimplemented.insert(name);
+                    }
+                }
+                mem.write<std::uint64_t>(where, target + addend);
+                ++img.symbol_relocs;
+            }
+        }
+        img.imports_unimplemented = unimplemented.size();
+        if (nso.init_arraysz % 8 || kMainBase + nso.init_array + nso.init_arraysz > img.end)
+            return error = "bad NSO0 .init_array", std::nullopt;
+        for (std::uint64_t i = 0; i < nso.init_arraysz; i += 8)
+            img.init_array.push_back(mem.read<std::uint64_t>(kMainBase + nso.init_array + i));
+        return img;
+    }
     if (f.size() < 64 || std::memcmp(f.data(), "\x7f" "ELF\x02\x01", 6) != 0)
-        return error = "not an ELF64 little-endian file", std::nullopt;
+        return error = "not an ELF64 or NSO0 file", std::nullopt;
 
     std::uint64_t phoff, shoff;
     std::uint16_t phnum, shentsize, shnum;

@@ -5,11 +5,16 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <mutex>
 #include <thread>
 #include <filesystem>
 
 #include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
 
 #include "app/launcher.h"
 #include "gfx/nvn/nvn_internal.h"
@@ -22,6 +27,7 @@
 #include "runtime/loader.h"
 #include "runtime/nn_audio.h"
 #include "runtime/nn_os_sync.h"
+#include "runtime/switch_extract.h"
 #include "vr/game_hooks.h"
 #ifdef ARMSVR_WITH_OPENXR
 #include "vr/vr_present.h"
@@ -111,11 +117,260 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+std::wstring utf8_to_wide_main(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(static_cast<std::size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    return w;
+}
+
+std::filesystem::path pick_file_dialog(const wchar_t* title, const wchar_t* filter) {
+    wchar_t buf[MAX_PATH * 4]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(buf));
+    ofn.lpstrTitle = title;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) return std::filesystem::path(buf);
+    return {};
+}
+
+ExtractResult run_extraction_with_progress_window(const std::filesystem::path& base_nsp,
+                                                  const std::filesystem::path& update_nsp,
+                                                  const std::filesystem::path& prod_keys,
+                                                  const std::filesystem::path& title_keys,
+                                                  const std::filesystem::path& out_dir) {
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_PROGRESS_CLASS};
+    InitCommonControlsEx(&icc);
+
+    const int w = 480, h = 148;
+    const int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+    const int sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"ARMS VR - Estrazione file di gioco...",
+                                WS_OVERLAPPED | WS_CAPTION | WS_VISIBLE, sx, sy, w, h, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+    HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    HWND lbl = CreateWindowExW(0, L"STATIC", L"Preparazione estrazione NSP...", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                               18, 20, w - 44, 24, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND bar = CreateWindowExW(0, PROGRESS_CLASSW, nullptr, WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 18, 56, w - 44, 24,
+                               hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(lbl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    SendMessageW(bar, PBM_SETRANGE, 0, MAKELPARAM(0, 1000));
+    UpdateWindow(hwnd);
+
+    std::mutex mu;
+    float prog = 0.0f;
+    std::string status = "Avvio estrazione...";
+    std::atomic<bool> done{false};
+    ExtractResult result{};
+
+    std::thread worker([&]() {
+        result = extract_arms_nsp(base_nsp, update_nsp, prod_keys, title_keys, out_dir,
+                                  [&](float p, const std::string& msg) {
+                                      std::lock_guard<std::mutex> lk(mu);
+                                      prog = p;
+                                      status = msg;
+                                  });
+        done.store(true, std::memory_order_release);
+    });
+
+    while (!done.load(std::memory_order_acquire)) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        float p_copy = 0.0f;
+        std::string s_copy;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            p_copy = prog;
+            s_copy = status;
+        }
+        SendMessageW(bar, PBM_SETPOS, static_cast<WPARAM>(std::clamp<int>(static_cast<int>(p_copy * 1000.0f), 0, 1000)), 0);
+        SetWindowTextW(lbl, utf8_to_wide_main(s_copy).c_str());
+        Sleep(30);
+    }
+    worker.join();
+    if (hwnd) DestroyWindow(hwnd);
+    if (font) DeleteObject(font);
+    return result;
+}
+
+int run_prepare_mode(const LaunchCliArgs& cli) {
+    const std::filesystem::path data_dir = host_data_dir();
+    const std::filesystem::path target_dir = data_dir.empty() ? std::filesystem::path("extracted") : (data_dir / "game");
+    const std::filesystem::path marker = target_dir / ".prepared_v1";
+    const std::filesystem::path src_ptr = target_dir / ".source_path";
+
+    // Already prepared?
+    if (std::filesystem::is_regular_file(marker)) {
+        if (has_extracted_game_files(target_dir)) {
+            std::printf("progress 1 Already built\n");
+            std::fflush(stdout);
+            return 0;
+        }
+        if (std::filesystem::is_regular_file(src_ptr)) {
+            std::ifstream in(src_ptr);
+            std::string p;
+            std::getline(in, p);
+            if (!p.empty() && has_extracted_game_files(std::filesystem::path(utf8_to_wide_main(p)))) {
+                std::printf("progress 1 Already built\n");
+                std::fflush(stdout);
+                return 0;
+            }
+        }
+    }
+
+    // Case 1: player selected an already-extracted folder
+    if (std::filesystem::is_directory(cli.extracted) && has_extracted_game_files(cli.extracted)) {
+        std::error_code ec;
+        std::filesystem::create_directories(target_dir, ec);
+        {
+            const std::u8string u8 = cli.extracted.u8string();
+            std::ofstream sp(src_ptr, std::ios::binary | std::ios::trunc);
+            sp.write(reinterpret_cast<const char*>(u8.data()), static_cast<std::streamsize>(u8.size()));
+            sp.put('\n');
+        }
+        {
+            std::ofstream mk(marker, std::ios::binary | std::ios::trunc);
+            mk << "arms-vr-v1\n";
+        }
+        std::printf("progress 1 Already built\n");
+        std::fflush(stdout);
+        return 0;
+    }
+
+    // Case 2: unextracted NSP (single base NSP + --update + --prod-keys, or folder containing NSPs)
+    std::filesystem::path base_nsp = cli.extracted;
+    std::filesystem::path update_nsp = cli.update_nsp;
+    std::filesystem::path prod_keys = cli.prod_keys.empty() ? find_prod_keys(cli.extracted.parent_path()) : cli.prod_keys;
+    std::filesystem::path title_keys = cli.title_keys;
+
+    if (std::filesystem::is_directory(cli.extracted)) {
+        if (auto det = detect_nsp_pair_in_dir(cli.extracted, prod_keys, title_keys)) {
+            base_nsp = det->base_nsp;
+            update_nsp = det->update_nsp;
+            prod_keys = det->prod_keys;
+            title_keys = det->title_keys;
+        }
+    }
+
+    const ExtractResult res = extract_arms_nsp(
+        base_nsp, update_nsp, prod_keys, title_keys, target_dir,
+        [](float p, const std::string& msg) {
+            std::printf("progress %.2f %s\n", static_cast<double>(p), msg.c_str());
+            std::fflush(stdout);
+        });
+    if (!res.ok) {
+        if (!res.wrong_input_id.empty()) {
+            std::printf("wrong-input %s %s\n", res.wrong_input_id.c_str(), res.error.c_str());
+        } else {
+            std::fprintf(stderr, "%s\n", res.error.c_str());
+        }
+        std::fflush(stdout);
+        std::fflush(stderr);
+        return 1;
+    }
+    return 0;
+}
+
+std::filesystem::path resolve_or_extract_game_dir(const LaunchCliArgs& cli) {
+    std::filesystem::path extracted = cli.extracted;
+    const std::filesystem::path data_dir = host_data_dir();
+    const std::filesystem::path prepared_dir = data_dir.empty() ? std::filesystem::path() : (data_dir / "game");
+
+    // 1. Already extracted at the requested path
+    if (has_extracted_game_files(extracted)) return extracted;
+
+    // 2. Prepared in {data}/game (via RecompLauncher --prepare)
+    if (!prepared_dir.empty()) {
+        if (has_extracted_game_files(prepared_dir)) return prepared_dir;
+        const auto src_ptr = prepared_dir / ".source_path";
+        if (std::filesystem::is_regular_file(src_ptr)) {
+            std::ifstream in(src_ptr);
+            std::string p;
+            std::getline(in, p);
+            if (!p.empty() && has_extracted_game_files(std::filesystem::path(utf8_to_wide_main(p))))
+                return std::filesystem::path(utf8_to_wide_main(p));
+        }
+    }
+
+    // 3. Auto-detect unextracted NSPs (passed directly or sitting in extracted/ or nsp/)
+    const std::filesystem::path out_dir =
+        !prepared_dir.empty() ? prepared_dir : (std::filesystem::is_regular_file(extracted) ? std::filesystem::path("extracted") : extracted);
+
+    std::filesystem::path base_nsp, update_nsp, prod_keys = cli.prod_keys, title_keys = cli.title_keys;
+    if (std::filesystem::is_regular_file(extracted)) {
+        base_nsp = extracted;
+        update_nsp = cli.update_nsp;
+        if (prod_keys.empty()) prod_keys = find_prod_keys(extracted.parent_path());
+        if (update_nsp.empty()) {
+            if (auto det = detect_nsp_pair_in_dir(extracted.parent_path(), prod_keys, title_keys)) {
+                base_nsp = det->base_nsp;
+                update_nsp = det->update_nsp;
+                prod_keys = det->prod_keys;
+                title_keys = det->title_keys;
+            }
+        }
+    } else if (auto det = detect_nsp_pair_in_dir(extracted, prod_keys, title_keys)) {
+        base_nsp = det->base_nsp;
+        update_nsp = det->update_nsp;
+        prod_keys = det->prod_keys;
+        title_keys = det->title_keys;
+    }
+
+    // 4. If nothing found yet and interactive launcher is enabled, offer file pickers to extract NSPs
+    if ((base_nsp.empty() || update_nsp.empty() || prod_keys.empty()) && !cli.no_launcher) {
+        const int ans = MessageBoxW(
+            nullptr,
+            L"File di gioco estratti di ARMS (v5.4.1) non trovati.\n\n"
+            L"Vuoi selezionare i file NSP non estratti (ARMS Base + Update v5.4.1) e prod.keys "
+            L"per estrarli automaticamente ora?",
+            L"ARMS VR - Estrazione automatica", MB_YESNO | MB_ICONQUESTION);
+        if (ans == IDYES) {
+            if (base_nsp.empty())
+                base_nsp = pick_file_dialog(L"Seleziona ARMS Base (.nsp)", L"Nintendo Switch NSP (*.nsp)\0*.nsp\0Tutti i file (*.*)\0*.*\0");
+            if (!base_nsp.empty() && update_nsp.empty())
+                update_nsp = pick_file_dialog(L"Seleziona ARMS Update v5.4.1 (.nsp)", L"Nintendo Switch NSP (*.nsp)\0*.nsp\0Tutti i file (*.*)\0*.*\0");
+            if (!base_nsp.empty() && !update_nsp.empty() && prod_keys.empty())
+                prod_keys = find_prod_keys(base_nsp.parent_path());
+            if (!base_nsp.empty() && !update_nsp.empty() && prod_keys.empty())
+                prod_keys = pick_file_dialog(L"Seleziona prod.keys della tua Switch", L"Switch Keys (*.keys)\0*.keys\0Tutti i file (*.*)\0*.*\0");
+        }
+    }
+
+    if (!base_nsp.empty() && !update_nsp.empty() && !prod_keys.empty()) {
+        ExtractResult res{};
+        if (!cli.no_launcher) {
+            res = run_extraction_with_progress_window(base_nsp, update_nsp, prod_keys, title_keys, out_dir);
+        } else {
+            res = extract_arms_nsp(base_nsp, update_nsp, prod_keys, title_keys, out_dir,
+                                   [](float p, const std::string& msg) {
+                                       log("extract [%.0f%%] %s", static_cast<double>(p * 100.0f), msg.c_str());
+                                   });
+        }
+        if (res.ok) return out_dir;
+        log("NSP extraction failed: %s", res.error.c_str());
+        if (!cli.no_launcher) {
+            const std::wstring msg = L"Estrazione NSP fallita:\n\n" + utf8_to_wide_main(res.error);
+            MessageBoxW(nullptr, msg.c_str(), L"ARMS VR - Errore estrazione", MB_OK | MB_ICONERROR);
+        }
+    }
+    return extracted;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     LaunchCliArgs cli = parse_launch_cli_args(argc, argv);
     if (!cli.data_dir.empty()) set_host_data_dir(cli.data_dir);
+    if (cli.prepare) return run_prepare_mode(cli);
     if (!cli.force_launcher) {
         if (const char* env_nl = std::getenv("ARMSVR_NO_LAUNCHER"); env_nl && env_nl[0] == '1')
             cli.no_launcher = true;
@@ -144,6 +399,8 @@ int main(int argc, char** argv) {
         (void)host_settings();
     }
 
+    extracted = resolve_or_extract_game_dir(cli);
+
     GuestMemory mem;
     HleTable hle;
     register_nn_os(hle);
@@ -168,24 +425,23 @@ int main(int argc, char** argv) {
     register_nvn(hle);
 
     std::string error;
-    const auto main_elf_path = extracted / "exefs" / "main.elf";
-    const auto sdk_elf_path = extracted / "exefs" / "sdk.elf";
+    const auto main_bin_path = resolve_main_binary_path(extracted);
+    const auto sdk_bin_path = resolve_sdk_binary_path(extracted);
     const auto romfs_path = extracted / "romfs";
-    auto img = load_main_elf(main_elf_path, mem, hle, error, sdk_elf_path);
+    auto img = load_main_elf(main_bin_path, mem, hle, error, sdk_bin_path);
     if (!img || !std::filesystem::is_directory(romfs_path)) {
         if (!img) {
-            log("cannot load main.elf: %s", error.c_str());
+            log("cannot load main binary (%s): %s", main_bin_path.string().c_str(), error.c_str());
         } else {
             log("missing romfs directory: %s", romfs_path.string().c_str());
         }
         if (!cli.no_launcher) {
             const std::wstring msg =
                 L"File di gioco di ARMS (v5.4.1) non trovati!\n\n"
-                L"Per motivi di copyright questa build non include i file del gioco.\n"
-                L"Estrai la tua copia legittima di ARMS (base + update v5.4.1) e copia i file in:\n\n"
-                L"  extracted\\exefs\\main.elf\n"
-                L"  extracted\\exefs\\sdk.elf\n"
-                L"  extracted\\romfs\\...\n\n"
+                L"Puoi:\n"
+                L"  1) Copiare ARMS Base (.nsp) + Update v5.4.1 (.nsp) + prod.keys in extracted\\\n"
+                L"     (verranno estratti automaticamente al primo avvio), oppure\n"
+                L"  2) Inserire i file gia' estratti in extracted\\exefs\\ e extracted\\romfs\\.\n\n"
                 L"Consulta LEGGIMI.txt per le istruzioni complete.";
             MessageBoxW(nullptr, msg.c_str(), L"ARMS VR - File di gioco mancanti", MB_OK | MB_ICONWARNING);
         }

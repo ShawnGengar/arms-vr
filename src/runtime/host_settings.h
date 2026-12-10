@@ -86,7 +86,11 @@ struct HostSettings {
 
 struct LaunchCliArgs {
     std::filesystem::path extracted = "extracted";
-    std::filesystem::path data_dir;  // optional --data <dir> override (otherwise RECOMPLAUNCHER_DATA or CWD)
+    std::filesystem::path data_dir;    // optional --data <dir> override (otherwise RECOMPLAUNCHER_DATA or CWD)
+    std::filesystem::path update_nsp;  // optional --update <path> (ARMS v5.4.1 update NSP)
+    std::filesystem::path prod_keys;   // optional --prod-keys <path>
+    std::filesystem::path title_keys;  // optional --title-keys <path>
+    bool prepare = false;              // --prepare: windowless extraction mode (RecompLauncher)
     bool keep_going = false;
     bool vr_mode = false;
     bool no_launcher = false;
