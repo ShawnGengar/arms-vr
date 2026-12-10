@@ -2654,9 +2654,10 @@ void maybe_flush_pipeline_cache() {
     const auto since_save = g_pipe.last_cache_save_tp.time_since_epoch().count() ? (now - g_pipe.last_cache_save_tp)
                                                                                  : std::chrono::seconds(60);
     const std::uint64_t delta = g_pipe.pipelines_created - g_pipe.pipelines_saved_at;
+    const bool first_save = (g_pipe.pipelines_saved_at == 0) && delta >= 32 && since_create >= std::chrono::seconds(2);
     const bool settled = since_create >= std::chrono::seconds(5) && since_save >= std::chrono::seconds(30);
-    const bool checkpoint = delta >= 128 && since_save >= std::chrono::seconds(30);
-    if (!settled && !checkpoint) return;
+    const bool checkpoint = delta >= 128 && since_create >= std::chrono::milliseconds(500) && since_save >= std::chrono::seconds(30);
+    if (!first_save && !settled && !checkpoint) return;
     if (context().save_pipeline_cache_async()) {
         g_pipe.pipelines_saved_at = g_pipe.pipelines_created;
         g_pipe.last_cache_save_tp = now;
@@ -2743,9 +2744,20 @@ void poll_completed_frames(GuestMemory* m) {
 
 void wait_frame_slot(GuestContext& c, GuestMemory* m, std::uint32_t idx) {
     if (!g_pipe.ready || !g_pipe.ring.slots[idx].in_flight) return;
-    if (vkWaitForFences(context().device, 1, &g_pipe.frames[idx].fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-        fail(c, "vkWaitForFences failed");
-    complete_frame_slot(idx, m);
+    const VkDevice dev = context().device;
+    const VkFence fence = g_pipe.frames[idx].fence;
+    VkResult wr = VK_SUCCESS;
+    if (vkGetFenceStatus(dev, fence) != VK_SUCCESS) {
+        // Release nvn_mutex() while waiting on the GPU fence so guest worker threads can
+        // continue recording next-frame NVN command lists in parallel with GPU execution.
+        nvn::nvn_mutex().unlock();
+        struct RelockGuard {
+            ~RelockGuard() { nvn::nvn_mutex().lock(); }
+        } relock;
+        wr = vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX);
+    }
+    if (wr != VK_SUCCESS) fail(c, "vkWaitForFences failed");
+    if (g_pipe.ready && g_pipe.ring.slots[idx].in_flight) complete_frame_slot(idx, m);
 }
 
 void mark_all_frames_idle(GuestMemory* m) {
@@ -2762,8 +2774,22 @@ std::uint32_t wait_for_serial(GuestMemory* m, std::uint64_t target_serial, std::
     const int idx = g_pipe.ring.find_slot_for_serial(target_serial);
     if (idx < 0) return kSyncAlreadySignaled;
     if (timeout_ns == 0) return kSyncTimeoutExpired;
-    if (vkWaitForFences(context().device, 1, &g_pipe.frames[idx].fence, VK_TRUE, timeout_ns) == VK_SUCCESS) {
-        complete_frame_slot(static_cast<std::uint32_t>(idx), m);
+    const VkDevice dev = context().device;
+    const VkFence fence = g_pipe.frames[idx].fence;
+    VkResult wr = VK_NOT_READY;
+    {
+        // Release nvn_mutex() during blocking nvnSyncWait so Presentation Thread / workers
+        // are never stalled behind a guest thread waiting on an in-flight GPU fence.
+        nvn::nvn_mutex().unlock();
+        struct RelockGuard {
+            ~RelockGuard() { nvn::nvn_mutex().lock(); }
+        } relock;
+        wr = vkWaitForFences(dev, 1, &fence, VK_TRUE, timeout_ns);
+    }
+    if (!g_pipe.ready) return kSyncConditionSatisfied;
+    if (wr == VK_SUCCESS) {
+        if (g_pipe.ring.slots[idx].in_flight && g_pipe.ring.slots[idx].submit_serial == target_serial)
+            complete_frame_slot(static_cast<std::uint32_t>(idx), m);
         poll_completed_frames(m);
         return kSyncConditionSatisfied;
     }

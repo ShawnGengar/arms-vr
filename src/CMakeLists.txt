@@ -120,7 +120,7 @@ endif()
 add_executable(arms_vr app/main.cpp app/launcher.cpp)
 add_executable(shader_check tools/shader_check.cpp)
 target_link_libraries(shader_check PRIVATE armsvr_nvn)
-target_link_libraries(arms_vr PRIVATE armsvr_recomp armsvr_vr armsvr_nvn comctl32 comdlg32 dwmapi)
+target_link_libraries(arms_vr PRIVATE armsvr_recomp armsvr_vr armsvr_nvn comctl32 comdlg32 dwmapi winmm)
 
 enable_testing()
 set(ARMSVR_MAIN_ELF "${PROJECT_SOURCE_DIR}/../extracted/exefs/main.elf" CACHE FILEPATH "main.elf used by the loader test (skipped if missing)")

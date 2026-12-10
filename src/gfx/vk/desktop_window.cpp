@@ -580,11 +580,13 @@ void DesktopWindow::wait_until_ns(std::int64_t deadline_ns) {
     std::int64_t rem = deadline_ns - now;
     if (rem <= 0) return;
 
-    // Sleep until ~2.0 ms before the target deadline using a high-resolution Windows waitable timer,
-    // then spin briefly to absorb OS scheduler wake jitter (<0.1 ms frametime variance).
-    constexpr std::int64_t kSpinMarginNs = 2'000'000;
-    if (rem > kSpinMarginNs + 500'000) {
-        const std::int64_t sleep_ns = rem - kSpinMarginNs;
+    // Sleep in short bounded chunks (<= 4 ms) until ~2.5 ms before the target deadline using a
+    // high-resolution Windows waitable timer, then spin briefly for <0.1 ms frametime variance.
+    // Bounded chunks prevent a single Windows 11 scheduler/timer wake hiccup from overshooting the frame.
+    constexpr std::int64_t kSpinMarginNs = 2'500'000;
+    constexpr std::int64_t kMaxChunkNs = 4'000'000;
+    while ((rem = deadline_ns - steady_now_ns()) > kSpinMarginNs + 500'000) {
+        const std::int64_t sleep_ns = std::min(rem - kSpinMarginNs, kMaxChunkNs);
         if (pace_timer_) {
             LARGE_INTEGER due{};
             due.QuadPart = -std::max<LONGLONG>(1, sleep_ns / 100);
@@ -1441,12 +1443,22 @@ bool DesktopWindow::present(VkImage src, VkExtent2D size, VkRect2D crop, VkImage
 
     const std::int64_t wait_start_ns = prof ? steady_now_ns() : 0;
 
+    // Raise Presentation Thread priority once so Windows DWM / background tasks do not preempt
+    // frame pacing or swapchain submission on desktop.
+    if (!is_vr_mirror) {
+        static thread_local bool prio_boosted = false;
+        if (!prio_boosted) {
+            prio_boosted = true;
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        }
+    }
+
     // Presentation pacing for the selected target FPS (60/90/120/144/240/Unlocked).
     // In VR mirror mode OpenXR xrWaitFrame paces the headset at native Quest refresh rate, so skip desktop pacing.
     const std::uint32_t interval = std::clamp<std::uint32_t>(present_interval_.load(std::memory_order_relaxed), 1u, 4u);
     const std::uint32_t target_hz = target_fps_hz(cur_tfps);
     std::int64_t target_period_ns = 0;
-    if (!vr_mirror_mode_.load(std::memory_order_relaxed) && target_hz > 0) {
+    if (!is_vr_mirror && target_hz > 0) {
         const bool native_fifo_match =
             (active_present_mode_ == VK_PRESENT_MODE_FIFO_KHR && interval == 1 &&
              monitor_hz_ + 2u >= target_hz && monitor_hz_ <= target_hz + 2u);
@@ -1459,16 +1471,13 @@ bool DesktopWindow::present(VkImage src, VkExtent2D size, VkRect2D crop, VkImage
             }
         }
     }
-    if (target_period_ns > 0) {
-        const std::int64_t deadline = pacer_.begin_wait(steady_now_ns(), target_period_ns);
-        if (deadline > 0) wait_until_ns(deadline);
-    }
     if (closed_.load(std::memory_order_relaxed)) return false;
     if (!swapchain_) return true;
 
-    const std::int64_t tick_ns = steady_now_ns();
-    if (target_period_ns > 0) notify_display_vsync(tick_ns);
-
+    // Submit vkQueuePresentKHR BEFORE the software pacing sleep:
+    //  1. The GPU synchronizes via rendered_[index], so DWM receives the frame immediately (~14 ms lower latency).
+    //  2. Any 1-3 ms Windows DWM vkQueuePresentKHR jitter in MAILBOX/IMMEDIATE mode is absorbed inside
+    //     wait_until_ns() instead of pushing the frame past its 16.67 ms deadline and causing 19 ms / 14 ms judder.
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1;
     pi.pWaitSemaphores = &rendered_[index];
@@ -1482,15 +1491,16 @@ bool DesktopWindow::present(VkImage src, VkExtent2D size, VkRect2D crop, VkImage
         pres_start_ns = prof ? steady_now_ns() : 0;
         r = vkQueuePresentKHR(ctx_->queue, &pi);
     }
+    const std::int64_t pres_done_ns = steady_now_ns();
+
+    if (target_period_ns > 0) {
+        const std::int64_t deadline = pacer_.begin_wait(pres_done_ns, target_period_ns);
+        if (deadline > 0) wait_until_ns(deadline);
+    }
 
     const std::int64_t presented_ns = steady_now_ns();
-    if (target_period_ns == 0 && !vr_mirror_mode_.load(std::memory_order_relaxed)) notify_display_vsync(presented_ns);
-    // Advance the drift-free schedule from tick_ns so normal vkQueuePresentKHR latency does not reduce FPS,
-    // but re-anchor on presented_ns if vkQueuePresentKHR itself stalled (> half a frame) so it never bursts.
-    pacer_.end_wait(tick_ns, target_period_ns);
-    if (target_period_ns > 0 && presented_ns - tick_ns > target_period_ns / 2) {
-        pacer_.reanchor(presented_ns, target_period_ns);
-    }
+    if (!is_vr_mirror) notify_display_vsync(presented_ns);
+    pacer_.end_wait(presented_ns, target_period_ns);
     fps_tracker_.record(presented_ns);
     if (prof) {
         static std::uint64_t prof_presents = 0;
@@ -1509,9 +1519,9 @@ bool DesktopWindow::present(VkImage src, VkExtent2D size, VkRect2D crop, VkImage
             const double dt_ms = static_cast<double>(presented_ns - last_prof_present_ns) / 1e6;
             const double gap_ms = static_cast<double>(enter_ns - last_prof_present_ns) / 1e6;
             const double acq_ms = static_cast<double>(wait_start_ns - enter_ns) / 1e6;
-            const double wait_ms = static_cast<double>(tick_ns - wait_start_ns) / 1e6;
+            const double wait_ms = static_cast<double>(presented_ns - pres_done_ns) / 1e6;
             const double qlk_ms = static_cast<double>(pres_start_ns - qlock_start_ns) / 1e6;
-            const double vk_pres_ms = static_cast<double>(presented_ns - pres_start_ns) / 1e6;
+            const double vk_pres_ms = static_cast<double>(pres_done_ns - pres_start_ns) / 1e6;
             if (dt_ms > w64_dt) {
                 w64_n = prof_presents;
                 w64_dt = dt_ms;

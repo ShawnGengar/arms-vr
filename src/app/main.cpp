@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <mmsystem.h>
 
 #include "app/launcher.h"
 #include "gfx/nvn/nvn_internal.h"
@@ -368,6 +369,27 @@ std::filesystem::path resolve_or_extract_game_dir(const LaunchCliArgs& cli) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    struct TimerResGuard {
+        TimerResGuard() {
+            timeBeginPeriod(1);
+            // Disable Windows 11 EcoQoS / timer-resolution throttling so high-res frame pacing
+            // and guest vsync waits never suffer 10-15 ms wake overshoots.
+            struct PowerThrottlingState {
+                ULONG Version;
+                ULONG ControlMask;
+                ULONG StateMask;
+            };
+            constexpr ULONG kExecSpeed = 0x1;
+            constexpr ULONG kIgnoreTimerRes = 0x4;
+            PowerThrottlingState pts{1, kExecSpeed | kIgnoreTimerRes, 0};
+            using SetProcInfoFn = BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD);
+            if (auto fn = reinterpret_cast<SetProcInfoFn>(
+                    GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"))) {
+                fn(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &pts, sizeof(pts));
+            }
+        }
+        ~TimerResGuard() { timeEndPeriod(1); }
+    } timer_res_guard;
     LaunchCliArgs cli = parse_launch_cli_args(argc, argv);
     if (!cli.data_dir.empty()) set_host_data_dir(cli.data_dir);
     if (cli.prepare) return run_prepare_mode(cli);
