@@ -1,0 +1,273 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "ARMS VR",
+  "repo": "ShawnGengar/arms-vr",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your extracted ARMS (v5.4.1) folder containing exefs/main.elf, exefs/sdk.elf, and romfs/.",
+      "help": "Extract base + update v5.4.1 from your own Nintendo Switch copy (Title ID 01009B500007C000).",
+      "formats": [
+        { "type": "folder" }
+      ],
+      "check": {
+        "file": "exefs/main.elf",
+        "ids": ["01009B500007C000"]
+      }
+    }
+  ],
+  "start": {
+    "program": ["arms_vr.exe"],
+    "args": ["--no-launcher", "--game", "{input:game}", "--data", "{data}"]
+  },
+  "saves": [
+    "{data}/save",
+    "{data}/arms_vr.ini"
+  ],
+  "folders": {
+    "data": [
+      { "path": "{data}" }
+    ],
+    "saves": [
+      { "path": "{data}/save" }
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "vulkan": "1.3"
+      }
+    }
+  },
+  "looks": {
+    "graphics": "vulkan"
+  },
+  "exit_codes": {
+    "1": "Could not load ARMS v5.4.1 game files (exefs/main.elf and romfs/). Pick your extracted game folder again on the game's page."
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{data}/arms_vr.ini" }
+      ],
+      "new": {
+        "Host/window_mode": "windowed",
+        "Host/resolution_scale": "1x",
+        "Host/target_fps": "60",
+        "Host/present_mode": "auto",
+        "Host/anisotropy": "off",
+        "Host/post_process": "off",
+        "Host/show_fps": "0",
+        "Host/controller_style": "auto",
+        "Host/vr_fp_height": "1.43",
+        "Host/vr_fxaa": "1",
+        "Host/vr_sharpening": "1",
+        "Host/vr_desktop_mirror": "1",
+        "Host/vr_skip_eye1_shadows": "1",
+        "Host/vr_dynamic_res": "0"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "launch_mode",
+      "label": "Launch Mode",
+      "help": "Start in 16:9 desktop mode or OpenXR 6DOF VR mode (requires an active OpenXR headset runtime).",
+      "group": "Display",
+      "in": "args",
+      "choices": [
+        { "label": "Desktop 16:9", "args": [] },
+        { "label": "VR (OpenXR 6DOF)", "args": ["--vr"] }
+      ]
+    },
+    {
+      "id": "window_mode",
+      "label": "Window Mode",
+      "help": "How the desktop game window is displayed.",
+      "group": "Display",
+      "choices": [
+        { "label": "Windowed", "set": { "Host/window_mode": "windowed" } },
+        { "label": "Borderless Fullscreen", "set": { "Host/window_mode": "borderless" } },
+        { "label": "Exclusive Fullscreen", "set": { "Host/window_mode": "fullscreen" } }
+      ],
+      "defaults": { "Host/window_mode": "windowed" }
+    },
+    {
+      "id": "resolution_scale",
+      "label": "Resolution Scale",
+      "help": "Internal rendering scale in desktop mode. 1x matches native Switch docked 1080p.",
+      "group": "Display",
+      "choices": [
+        { "label": "1x (1080p)", "set": { "Host/resolution_scale": "1x" } },
+        { "label": "1.5x (1620p)", "set": { "Host/resolution_scale": "1.5x" } },
+        { "label": "2x (4K)", "set": { "Host/resolution_scale": "2x" } }
+      ],
+      "defaults": { "Host/resolution_scale": "1x" }
+    },
+    {
+      "id": "target_fps",
+      "label": "Frame Rate Limit",
+      "help": "Desktop frame rate cap. 60 FPS matches the original console cadence.",
+      "group": "Display",
+      "choices": [
+        { "label": "60 FPS (Native)", "set": { "Host/target_fps": "60" } },
+        { "label": "90 FPS", "set": { "Host/target_fps": "90" } },
+        { "label": "120 FPS", "set": { "Host/target_fps": "120" } },
+        { "label": "144 FPS", "set": { "Host/target_fps": "144" } },
+        { "label": "240 FPS", "set": { "Host/target_fps": "240" } },
+        { "label": "Unlocked", "set": { "Host/target_fps": "unlocked" } }
+      ],
+      "defaults": { "Host/target_fps": "60" }
+    },
+    {
+      "id": "present_mode",
+      "label": "V-Sync / Present Mode",
+      "help": "Auto picks low-latency Mailbox when available and falls back to V-Sync (FIFO).",
+      "group": "Display",
+      "choices": [
+        { "label": "Auto", "set": { "Host/present_mode": "auto" } },
+        { "label": "V-Sync (FIFO)", "set": { "Host/present_mode": "fifo" } },
+        { "label": "Low Latency (Mailbox)", "set": { "Host/present_mode": "mailbox" } }
+      ],
+      "defaults": { "Host/present_mode": "auto" }
+    },
+    {
+      "id": "anisotropy",
+      "label": "Anisotropic Filtering",
+      "help": "Sharpens textures viewed at steep angles.",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "Host/anisotropy": "off" } },
+        { "label": "4x", "set": { "Host/anisotropy": "4x" } },
+        { "label": "8x", "set": { "Host/anisotropy": "8x" } },
+        { "label": "16x", "set": { "Host/anisotropy": "16x" } }
+      ],
+      "defaults": { "Host/anisotropy": "off" }
+    },
+    {
+      "id": "post_process",
+      "label": "Post-Processing",
+      "help": "Desktop anti-aliasing or spatial upscaling filter.",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "Host/post_process": "off" } },
+        { "label": "FXAA", "set": { "Host/post_process": "fxaa" } },
+        { "label": "FSR 1.0", "set": { "Host/post_process": "fsr1" } }
+      ],
+      "defaults": { "Host/post_process": "off" }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "help": "Display the frame rate counter in the game.",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "Host/show_fps": "0" } },
+        { "label": "On", "set": { "Host/show_fps": "1" } }
+      ],
+      "defaults": { "Host/show_fps": "0" }
+    },
+    {
+      "id": "controller_style",
+      "label": "Button Prompts",
+      "help": "Choose which controller glyphs and face-button layout are used.",
+      "group": "Controls",
+      "choices": [
+        { "label": "Auto", "set": { "Host/controller_style": "auto" } },
+        { "label": "Nintendo", "set": { "Host/controller_style": "nintendo" } },
+        { "label": "Xbox / Quest 3", "set": { "Host/controller_style": "xbox_quest3" } },
+        { "label": "PlayStation", "set": { "Host/controller_style": "playstation" } }
+      ],
+      "defaults": { "Host/controller_style": "auto" }
+    },
+    {
+      "id": "vr_fp_height",
+      "label": "VR Eye Height (m)",
+      "help": "First-person camera height above the fighter in 6DOF VR matches.",
+      "group": "VR",
+      "slider": {
+        "key": "Host/vr_fp_height",
+        "min": 0.6,
+        "max": 2.2,
+        "step": 0.01,
+        "format": "%.2f"
+      },
+      "defaults": { "Host/vr_fp_height": "1.43" }
+    },
+    {
+      "id": "vr_fxaa",
+      "label": "VR FXAA",
+      "help": "Anti-aliasing applied during OpenXR stereo eye presentation.",
+      "group": "VR",
+      "choices": [
+        { "label": "On", "set": { "Host/vr_fxaa": "1" } },
+        { "label": "Off", "set": { "Host/vr_fxaa": "0" } }
+      ],
+      "defaults": { "Host/vr_fxaa": "1" }
+    },
+    {
+      "id": "vr_sharpening",
+      "label": "VR Sharpening",
+      "help": "Subtle contrast-adaptive sharpening in the OpenXR stereo eye blit.",
+      "group": "VR",
+      "choices": [
+        { "label": "On", "set": { "Host/vr_sharpening": "1" } },
+        { "label": "Off", "set": { "Host/vr_sharpening": "0" } }
+      ],
+      "defaults": { "Host/vr_sharpening": "1" }
+    },
+    {
+      "id": "vr_desktop_mirror",
+      "label": "VR Desktop Mirror",
+      "help": "Show a 30 Hz mirror window on the desktop while playing in VR. Turn off for maximum VR performance.",
+      "group": "VR",
+      "choices": [
+        { "label": "On", "set": { "Host/vr_desktop_mirror": "1" } },
+        { "label": "Off", "set": { "Host/vr_desktop_mirror": "0" } }
+      ],
+      "defaults": { "Host/vr_desktop_mirror": "1" }
+    },
+    {
+      "id": "vr_skip_eye1_shadows",
+      "label": "VR Reuse Eye 0 Shadows",
+      "help": "Skip regenerating shadow maps for the second eye to sustain 90 FPS in stereo VR.",
+      "group": "VR",
+      "advanced": true,
+      "choices": [
+        { "label": "On (Faster)", "set": { "Host/vr_skip_eye1_shadows": "1" } },
+        { "label": "Off (Per-Eye)", "set": { "Host/vr_skip_eye1_shadows": "0" } }
+      ],
+      "defaults": { "Host/vr_skip_eye1_shadows": "1" }
+    },
+    {
+      "id": "vr_dynamic_res",
+      "label": "VR Dynamic Resolution",
+      "help": "Allow ARMS native dynamic resolution scaling in VR instead of locking internal resolution.",
+      "group": "VR",
+      "advanced": true,
+      "choices": [
+        { "label": "Off (Locked)", "set": { "Host/vr_dynamic_res": "0" } },
+        { "label": "On", "set": { "Host/vr_dynamic_res": "1" } }
+      ],
+      "defaults": { "Host/vr_dynamic_res": "0" }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "Your ARMS save data.",
+      "open": "saves"
+    },
+    {
+      "id": "cache",
+      "label": "Clear Shader Cache",
+      "help": "Compiled Vulkan pipeline cache. Clear only if graphics look wrong after an update or driver change.",
+      "clear": "data/cache"
+    }
+  ]
+}
