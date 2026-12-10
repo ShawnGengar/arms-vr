@@ -2,71 +2,74 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-Porting PC (Windows x64) di **ARMS** (Nintendo Switch, v5.4.1) realizzato tramite **ricompilazione statica ARM64 → x86_64**, shim **NVN → Vulkan 1.3**, traduttore shader **Maxwell → SPIR-V** e supporto nativo **OpenXR VR 6DOF** con controller di movimento.
+A native Windows x64 PC port of **ARMS** (Nintendo Switch, v5.4.1) built via **ARM64 → x86_64 static recompilation**, an **NVN → Vulkan 1.3** graphics shim, a **Maxwell → SPIR-V** shader translator, and native **OpenXR 6DOF VR** support with motion controllers.
 
-> **Nota legale:** questo repository e le release scaricabili **non contengono** file di gioco originali, NSP, chiavi, NSO/ELF, codice ricompilato o asset protetti da copyright. Per giocare è necessario utilizzare i file estratti dalla propria copia legittima di ARMS (base + update v5.4.1).
-
----
-
-## Caratteristiche principali
-
-- **Doppia modalità di gioco:**
-  - **Desktop 16:9:** finestra o schermo intero su PC senza bisogno di visore né runtime OpenXR.
-  - **VR (OpenXR 6DOF):** rendering stereo 90 Hz (es. Meta Quest 3 via Link/Air Link/Virtual Desktop), visuale in prima persona 6DOF durante i match con passaggio automatico a schermo Cinema 2D nei menu e in pausa, controllo dei pugni con controller VR di movimento, FXAA e sharpening dedicati.
-- **Launcher grafico integrato:** interfaccia Win32 DPI-aware per gestire grafica, audio, comandi e impostazioni VR (salvate in `arms_vr.ini`).
-- **Eseguibile autonomo:** collegato staticamente, richiede solo Windows 10/11 64-bit e driver GPU compatibili con Vulkan 1.3.
+> **Legal notice:** This repository and its downloadable releases **do not** include any original game files, NSP/XCI dumps, decryption keys, NSO/ELF binaries, recompiled game code, or copyrighted assets. You must supply the files extracted from your own legitimate copy of ARMS (base game + update v5.4.1).
 
 ---
 
-## Download e Avvio Rapido (Build Precompilata)
+## Features
 
-1. Scarica lo ZIP più recente dalla sezione [**Releases**](../../releases).
-2. Estrai l'archivio in una cartella a tua scelta.
-3. Estrai la tua copia legittima di **ARMS (base + update v5.4.1)** e copia i file nella cartella `extracted\` mantenendo questa struttura:
+- **Dual Play Modes:**
+  - **Desktop 16:9:** Windowed, borderless, or exclusive fullscreen on PC — no VR headset or OpenXR runtime required.
+  - **VR (OpenXR 6DOF):** Stereo 90 Hz rendering (tested on Meta Quest 3 via Link / Air Link / Virtual Desktop) with first-person 6DOF combat camera, automatic 2D cinema screen in menus and pause, motion-controller punching, and dedicated VR FXAA + sharpening.
+- **Built-in Launcher & RecompLauncher Support:**
+  - DPI-aware Win32 launcher for display, audio, controller prompts, and VR settings (persisted to `arms_vr.ini`).
+  - Ships with `recomplauncher.json` for Easy Setup, settings management, save backups, and direct Desktop/VR launch from [RecompLauncher](https://recomplauncher.com).
+- **Self-Contained Executable:** Statically linked Windows x64 binary — no external runtime DLLs required beyond Vulkan 1.3 GPU drivers.
+
+---
+
+## Quick Start (Prebuilt Release)
+
+1. Download the latest `arms-vr-v*-Windows-x64.zip` archive from [**Releases**](../../releases) (or install via [RecompLauncher](https://recomplauncher.com)).
+2. Extract the archive to a folder of your choice.
+3. Extract your own legitimate copy of **ARMS (World / Region-Free, Title ID `01009B500007C000`, base + update v5.4.1)** and place the files into `extracted/` with this layout:
 
 ```text
 arms-vr/
 ├── arms_vr.exe
-├── LEGGIMI.txt
+├── recomplauncher.json
 └── extracted/
     ├── exefs/
     │   ├── main.elf
+    │   ├── main.npdm
     │   └── sdk.elf
     └── romfs/
-        └── (file della RomFS con update v5.4.1 applicato)
+        └── (full RomFS with update v5.4.1 applied)
 ```
 
-4. Fai doppio clic su **`arms_vr.exe`** per aprire il Launcher e avviare il gioco in modalità **Desktop** o **VR**.
+4. Double-click **`arms_vr.exe`** to open the launcher and start in **Desktop** or **VR** mode.
 
-> **Nota sull'estrazione dell'update v5.4.1:** `hactool` 1.4.0 può decifrare in modo errato le regioni BKTR della RomFS dell'update. Nella cartella `tools/` (e in `src/tools/extract_update_romfs.py`) è incluso uno script Python (`pycryptodome`) per estrarre correttamente la RomFS combinata base + update:
+> **Note on extracting update v5.4.1:** `hactool` 1.4.0 mis-decrypts BKTR patch regions in the update RomFS. A helper script is included in `tools/extract_update_romfs.py` (and `src/tools/extract_update_romfs.py`, requires Python 3 + `pycryptodome`) to extract the combined base + update RomFS cleanly:
 > ```powershell
-> python src/tools/extract_update_romfs.py ~/.switch/prod.keys base.nca <base_titlekey_dec> update.nca <update_titlekey_dec> extracted/romfs
+> python src/tools/extract_update_romfs.py ~/.switch/prod.keys base.nca <decrypted_base_titlekey> update.nca <decrypted_update_titlekey> extracted/romfs
 > ```
 
 ---
 
-## Requisiti di sistema
+## System Requirements
 
 - **OS:** Windows 10 / Windows 11 (64-bit)
-- **GPU:** Scheda video compatibile con **Vulkan 1.3** e driver aggiornati
-- **VR (opzionale):** Visore PCVR / Quest con runtime **OpenXR** attivo (Meta Quest Link, SteamVR, Virtual Desktop VDXR)
+- **GPU:** Vulkan 1.3 capable graphics card with up-to-date drivers
+- **VR (optional):** PCVR / Quest headset with an active **OpenXR** runtime (Meta Quest Link, Air Link, Virtual Desktop VDXR, or SteamVR)
 
 ---
 
-## Compilazione da sorgente
+## Building from Source
 
-### Prerequisiti
-- Windows x64 con **CMake ≥ 3.25**, **Ninja**, **Clang/llvm-mingw (UCRT x86_64)** o **MSVC** (C++20)
-- **Python 3.10+** (per il ricompilatore statico `src/tools/recomp/recomp.py`)
-- I tuoi file estratti di ARMS v5.4.1 in `extracted/` (`extracted/exefs/main.elf`, `extracted/exefs/sdk.elf`, `extracted/romfs/`)
+### Prerequisites
+- Windows x64 with **CMake ≥ 3.25**, **Ninja**, **Clang / llvm-mingw (UCRT x86_64)** or **MSVC** (C++20)
+- **Python 3.10+** (for the static recompiler in `src/tools/recomp/recomp.py`)
+- Your extracted ARMS v5.4.1 files in `extracted/` (`extracted/exefs/main.elf`, `extracted/exefs/sdk.elf`, `extracted/romfs/`)
 
-### 1. Ricompilazione statica di `main.elf`
+### 1. Statically recompile `main.elf`
 
 ```powershell
 python -I src/tools/recomp/recomp.py extracted/exefs/main.elf src/recomp/generated --max-funcs 100000 --address-taken --all-fde
 ```
 
-### 2. Build Release (`-O1` consigliato per giocare)
+### 2. Build Release (`-O1` recommended for gameplay)
 
 ```powershell
 cmake -S src -B build-play -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DARMSVR_RECOMP_OPT=-O1 -DARMSVR_WITH_OPENXR=ON
@@ -74,23 +77,24 @@ cmake --build build-play
 ctest --test-dir build-play --output-on-failure
 ```
 
-### 3. Creazione pacchetto portabile (senza file di gioco)
+### 3. Package a Portable Release (without game files)
 
 ```powershell
-python src/tools/package_release.py --build-dir build-play --version v1.0.0
+python src/tools/package_release.py --build-dir build-play --version v1.0.1
 ```
 
-Il pacchetto portabile e lo ZIP verranno generati in `dist/` dopo un audit automatico che verifica l'assenza di qualsiasi file proprietario del gioco.
+The portable folder and ZIP archive are created under `dist/` after an automated safety audit verifies that no proprietary game files are included.
 
 ---
 
-## Struttura del repository
+## Repository Structure
 
-- `src/core/` — stato CPU guest ARM64 (`GuestContext`) e spazio di indirizzamento piatto (`GuestMemory`).
-- `src/runtime/` — loader ELF, tabella thunk HLE, dispatcher, servizi `nn::*` (`os`, `fs`, `hid`, `audio`, `oe`, `mem`, ecc.), input desktop e impostazioni host.
-- `src/gfx/` — shim NVN (477 proc) su Vulkan 1.3 (`vk/`), de-swizzling block-linear Maxwell e traduttore shader Maxwell → SPIR-V (`shader/`).
-- `src/vr/` — matematica camera/frustum stereo, conversione movimento controller, hook 6DOF e backend OpenXR.
-- `src/app/` — eseguibile principale (`main.cpp`) e launcher Win32 (`launcher.cpp`).
-- `src/tools/` — ricompilatore statico (`recomp/`), estrattore RomFS BKTR (`extract_update_romfs.py`), script di packaging (`package_release.py`).
-- `src/tests/` — suite CTest (`vr_math_test`, `runtime_test`, `os_sync_test`, `gfx_test`).
-- `docs/` — documentazione architetturale (`architecture.md`) e mappa del motore (`engine_map.md`).
+- `src/core/` — ARM64 guest CPU state (`GuestContext`) and flat guest address space (`GuestMemory`).
+- `src/runtime/` — ELF loader, HLE thunk table, dispatcher, `nn::*` services (`os`, `fs`, `hid`, `audio`, `oe`, `mem`, etc.), desktop input, and host settings.
+- `src/gfx/` — NVN shim (477 procs) on Vulkan 1.3 (`vk/`), Maxwell block-linear texture de-swizzling, and Maxwell → SPIR-V shader translator (`shader/`).
+- `src/vr/` — Stereo camera/frustum math, motion-controller conversion, 6DOF gameplay hooks, and OpenXR backend.
+- `src/app/` — Main entry point (`main.cpp`) and Win32 launcher (`launcher.cpp`).
+- `src/tools/` — Static recompiler (`recomp/`), BKTR RomFS extractor (`extract_update_romfs.py`), and release packager (`package_release.py`).
+- `src/tests/` — CTest suite (`vr_math_test`, `runtime_test`, `os_sync_test`, `gfx_test`).
+- `docs/` — Architecture notes (`architecture.md`) and engine map (`engine_map.md`).
+- `recomplauncher.json` — RecompLauncher integration manifest.
