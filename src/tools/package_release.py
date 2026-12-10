@@ -28,12 +28,13 @@ LEGGIMI_TEXT = """==============================================================
 
 CONTENUTO DELLA CARTELLA
 ------------------------
-  * arms_vr.exe   -> Doppio clic qui per aprire il Launcher grafico e giocare.
-  * extracted\\    -> Cartella DOVE INSERIRE I FILE DI GIOCO ORIGINALI ESTRATTI.
-  * tools\\        -> Script di supporto (extract_update_romfs.py per estrarre
-                     correttamente la RomFS dell'update v5.4.1).
-  * arms_vr.ini   -> Creato automaticamente al salvataggio delle impostazioni.
-  * cache\\        -> Cache pipeline Vulkan creata automaticamente al primo avvio.
+  * arms_vr.exe         -> Doppio clic qui per aprire il Launcher grafico e giocare.
+  * recomplauncher.json -> Manifesto di integrazione per RecompLauncher.
+  * extracted\\          -> Cartella DOVE INSERIRE I FILE DI GIOCO ORIGINALI ESTRATTI.
+  * tools\\              -> Script di supporto (extract_update_romfs.py per estrarre
+                           correttamente la RomFS dell'update v5.4.1).
+  * arms_vr.ini         -> Creato automaticamente al salvataggio delle impostazioni.
+  * cache\\              -> Cache pipeline Vulkan creata automaticamente al primo avvio.
 
 COME CONFIGURARE I FILE DI GIOCO (PRIMO AVVIO)
 ----------------------------------------------
@@ -112,16 +113,18 @@ def _remove_tree(path: Path) -> None:
 def package_release(repo_root: Path, build_dir: Path, out_dir: Path, zip_path: Path | None) -> None:
     exe_src = build_dir / "arms_vr.exe"
     extract_script = repo_root / "src" / "tools" / "extract_update_romfs.py"
+    manifest_src = repo_root / "recomplauncher.json"
 
-    for req in (exe_src, extract_script):
+    for req in (exe_src, extract_script, manifest_src):
         if not req.is_file():
             raise FileNotFoundError(f"Required artifact missing: {req}")
 
     _remove_tree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Main self-contained executable
+    # Main self-contained executable and RecompLauncher manifest at the top of the release
     shutil.copy2(exe_src, out_dir / "arms_vr.exe")
+    shutil.copy2(manifest_src, out_dir / "recomplauncher.json")
 
     # Helper tool for BKTR RomFS extraction
     tools_dir = out_dir / "tools"
@@ -167,7 +170,7 @@ def main() -> int:
     build_dir = (repo_root / args.build_dir).resolve() if not Path(args.build_dir).is_absolute() else Path(args.build_dir)
     out_root = (repo_root / args.out_root).resolve() if not Path(args.out_root).is_absolute() else Path(args.out_root)
 
-    folder_name = f"arms-vr-win64-{args.version}"
+    folder_name = f"arms-vr-{args.version}-Windows-x64"
     out_dir = out_root / folder_name
     zip_path = None if args.no_zip else (out_root / f"{folder_name}.zip")
 
