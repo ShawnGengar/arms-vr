@@ -39,29 +39,29 @@ CONTENUTO DELLA CARTELLA
 COME CONFIGURARE I FILE DI GIOCO (PRIMO AVVIO)
 ----------------------------------------------
 Per motivi di copyright questa build NON include i file originali del gioco.
-Devi utilizzare i file estratti dalla tua copia legittima di ARMS
-(gioco base + update v5.4.1) e copiarli dentro la cartella `extracted\\`
-rispettando esattamente questa struttura:
+Devi utilizzare la tua copia legittima di ARMS (gioco base + update v5.4.1,
+Title ID 01009B500007C000, World/Region-Free) in uno di questi due modi:
 
-    extracted\\
-      exefs\\
-        main.elf
-        sdk.elf
-      romfs\\
-        (tutti i file e le sottocartelle della RomFS con update v5.4.1 applicato)
+  1) ESTRAZIONE AUTOMATICA DA NSP (CONSIGLIATO):
+     - Copia i file NON estratti (ARMS Base .nsp, ARMS Update v5.4.1 .nsp e
+       prod.keys) dentro la cartella `extracted\\` (oppure avvia direttamente
+       `arms_vr.exe` e selezionali quando richiesto dal Launcher).
+     - Se `prod.keys` e' gia' presente in `%USERPROFILE%\\.switch\\prod.keys`
+       viene rilevato automaticamente.
+     - Il Launcher estrae automaticamente ExeFS e RomFS patchata (BKTR) senza
+       alcun programma esterno!
+
+  2) FILE GIA' ESTRATTI:
+     Copia i file nella cartella `extracted\\` rispettando questa struttura:
+
+     extracted\\
+       exefs\\
+         main   (oppure main.elf)
+         sdk    (oppure sdk.elf)
+       romfs\\
+         (tutti i file e le sottocartelle della RomFS con update v5.4.1 applicato)
 
 I salvataggi locali verranno creati automaticamente in `extracted\\save\\`.
-
-NOTE SULL'ESTRAZIONE
---------------------
-  1. Estrai gli NCA da NSP (base + update v5.4.1) con hactool e converti
-     `main` e `sdk` (NSO) in `main.elf` e `sdk.elf` (es. con nx2elf).
-  2. Per la RomFS dell'update v5.4.1, hactool 1.4.0 decifra in modo errato
-     alcune regioni BKTR. Puoi usare lo script incluso:
-
-     python tools\\extract_update_romfs.py <prod.keys> <base.nca> <base_titlekey_dec> <update.nca> <update_titlekey_dec> extracted\\romfs
-
-     (Richiede Python 3 e `pip install pycryptodome`.)
 
 REQUISITI
 ---------

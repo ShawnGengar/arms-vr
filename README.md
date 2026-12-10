@@ -24,7 +24,9 @@ A native Windows x64 PC port of **ARMS** (Nintendo Switch, v5.4.1) built via **A
 
 1. Download the latest `arms-vr-v*-Windows-x64.zip` archive from [**Releases**](../../releases) (or install via [RecompLauncher](https://recomplauncher.com)).
 2. Extract the archive to a folder of your choice.
-3. Extract your own legitimate copy of **ARMS (World / Region-Free, Title ID `01009B500007C000`, base + update v5.4.1)** and place the files into `extracted/` with this layout:
+3. Provide your own legitimate copy of **ARMS (World / Region-Free, Title ID `01009B500007C000`, base + update v5.4.1)** in either of two ways:
+   - **Automatic extraction (easiest):** double-click **`arms_vr.exe`**, click Play, and select your unextracted **Base `.nsp`**, **Update v5.4.1 `.nsp`**, and **`prod.keys`** (or drop them into `extracted/` beforehand — `prod.keys` is also auto-detected in `%USERPROFILE%\.switch\prod.keys`). The launcher automatically decrypts and extracts both ExeFS (NSO) and the BKTR-patched RomFS natively, with no external tools required.
+   - **Already extracted folder:** copy your extracted `exefs/` (`main` or `main.elf`, `sdk` or `sdk.elf`, `main.npdm`) and `romfs/` into `extracted/`:
 
 ```text
 arms-vr/
@@ -32,19 +34,14 @@ arms-vr/
 ├── recomplauncher.json
 └── extracted/
     ├── exefs/
-    │   ├── main.elf
-    │   ├── main.npdm
-    │   └── sdk.elf
+    │   ├── main          (or main.elf)
+    │   ├── sdk           (or sdk.elf)
+    │   └── main.npdm
     └── romfs/
         └── (full RomFS with update v5.4.1 applied)
 ```
 
 4. Double-click **`arms_vr.exe`** to open the launcher and start in **Desktop** or **VR** mode.
-
-> **Note on extracting update v5.4.1:** `hactool` 1.4.0 mis-decrypts BKTR patch regions in the update RomFS. A helper script is included in `tools/extract_update_romfs.py` (and `src/tools/extract_update_romfs.py`, requires Python 3 + `pycryptodome`) to extract the combined base + update RomFS cleanly:
-> ```powershell
-> python src/tools/extract_update_romfs.py ~/.switch/prod.keys base.nca <decrypted_base_titlekey> update.nca <decrypted_update_titlekey> extracted/romfs
-> ```
 
 ---
 
