@@ -1,5 +1,7 @@
 # ARMS VR — Static Recompilation for PC (Desktop 16:9 & OpenXR VR)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Porting PC (Windows x64) di **ARMS** (Nintendo Switch, v5.4.1) realizzato tramite **ricompilazione statica ARM64 → x86_64**, shim **NVN → Vulkan 1.3**, traduttore shader **Maxwell → SPIR-V** e supporto nativo **OpenXR VR 6DOF** con controller di movimento.
 
 > **Nota legale:** questo repository e le release scaricabili **non contengono** file di gioco originali, NSP, chiavi, NSO/ELF, codice ricompilato o asset protetti da copyright. Per giocare è necessario utilizzare i file estratti dalla propria copia legittima di ARMS (base + update v5.4.1).
