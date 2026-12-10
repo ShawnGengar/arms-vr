@@ -6,26 +6,85 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your extracted ARMS (v5.4.1) folder containing exefs/main.elf, exefs/sdk.elf, and romfs/.",
-      "help": "Extract base + update v5.4.1 from your own Nintendo Switch copy (Title ID 01009B500007C000).",
+      "label": "Your ARMS base game (.nsp with update & keys, or an already-extracted v5.4.1 folder).",
+      "help": "Title ID 01009B500007C000 (World / Region-Free). Unextracted NSPs are extracted automatically on first setup.",
       "formats": [
-        { "type": "folder" }
+        {
+          "type": "file",
+          "extensions": ["nsp"],
+          "requires": ["update", "prod"]
+        },
+        {
+          "type": "folder"
+        }
       ],
       "check": {
-        "file": "exefs/main.elf",
         "ids": ["01009B500007C000"]
       }
+    },
+    {
+      "id": "update",
+      "label": "ARMS Update v5.4.1 (.nsp)",
+      "help": "Required when extracting from a base .nsp.",
+      "role": "update",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nsp"]
+        }
+      ]
+    },
+    {
+      "id": "prod",
+      "label": "Your Switch's prod.keys",
+      "role": "key",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["keys"]
+        }
+      ]
+    },
+    {
+      "id": "title",
+      "label": "Your Switch's title.keys (optional if the NSP contains a .tik)",
+      "role": "key",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["keys"]
+        }
+      ]
     }
   ],
+  "prepare": {
+    "program": ["arms_vr.exe"],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--update={input:update}",
+      "--prod-keys={input:prod}",
+      "--title-keys={input:title}",
+      "--data",
+      "{data}"
+    ],
+    "label": "Extracting ARMS v5.4.1 game files",
+    "done": ["{data}/game/.prepared_v1"],
+    "keeps_copy": true
+  },
   "start": {
     "program": ["arms_vr.exe"],
-    "args": ["--no-launcher", "--game", "{input:game}", "--data", "{data}"]
+    "args": ["--no-launcher", "--data", "{data}"]
   },
   "saves": [
     "{data}/save",
     "{data}/arms_vr.ini"
   ],
   "folders": {
+    "game": [
+      { "path": "{data}/game" }
+    ],
     "data": [
       { "path": "{data}" }
     ],
@@ -45,7 +104,7 @@
     "graphics": "vulkan"
   },
   "exit_codes": {
-    "1": "Could not load ARMS v5.4.1 game files (exefs/main.elf and romfs/). Pick your extracted game folder again on the game's page."
+    "1": "Could not load ARMS v5.4.1 game files. Re-run Setup on the game's page to extract your NSPs or pick your extracted game folder."
   },
   "config": [
     {
