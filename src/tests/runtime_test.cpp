@@ -1,6 +1,7 @@
 #include <cmath>
 #include <filesystem>
 
+#include "app/launcher_i18n.h"
 #include "gfx/nvn/nvn_shim.h"
 #include "runtime/desktop_input.h"
 #include "runtime/dispatch.h"
@@ -744,6 +745,99 @@ static void controller_style_and_bffnt_icon_remap_tests() {
     CHECK(!remap_bffnt_button_icons(bad, sizeof(bad), true).matched_bffnt);
 }
 
+static void game_language_and_launcher_i18n_tests() {
+    // 1. Round-trip all 14 kGameLanguageChoices (Auto + 13 game languages).
+    for (int i = 0; i < 14; ++i) {
+        const GameLanguage lang = kGameLanguageChoices[i];
+        CHECK(game_language_index(lang) == i);
+        CHECK(game_language_from_index(i) == lang);
+        const char* s = game_language_to_string(lang);
+        CHECK(s && s[0] != '\0');
+        CHECK(game_language_from_string(s) == lang);
+    }
+
+    // 2. Alias parsing (regional tags, underscores, case variations, unknown fallback).
+    CHECK(game_language_from_string("en-GB") == GameLanguage::EnUs);
+    CHECK(game_language_from_string("en_US") == GameLanguage::EnUs);
+    CHECK(game_language_from_string("es-MX") == GameLanguage::Es419);
+    CHECK(game_language_from_string("es-ES") == GameLanguage::Es);
+    CHECK(game_language_from_string("fr-CA") == GameLanguage::FrCa);
+    CHECK(game_language_from_string("fr-FR") == GameLanguage::Fr);
+    CHECK(game_language_from_string("zh-Hant-TW") == GameLanguage::ZhTw);
+    CHECK(game_language_from_string("zh-HK") == GameLanguage::ZhTw);
+    CHECK(game_language_from_string("zh-Hans-CN") == GameLanguage::ZhCn);
+    CHECK(game_language_from_string("zh-SG") == GameLanguage::ZhCn);
+    CHECK(game_language_from_string("ja-JP") == GameLanguage::Ja);
+    CHECK(game_language_from_string("unknown") == GameLanguage::Auto);
+
+    // 3. INI serialize/parse round-trip and legacy default to Auto.
+    CHECK(parse_host_settings("[Host]\nshow_fps=1\n").language == GameLanguage::Auto);
+    for (int i = 0; i < 14; ++i) {
+        HostSettings s;
+        s.language = kGameLanguageChoices[i];
+        const std::string ini = serialize_host_settings(s);
+        const HostSettings back = parse_host_settings(ini);
+        CHECK(back.language == kGameLanguageChoices[i]);
+    }
+
+    // 4. nn::oe::GetDesiredLanguage() HLE matches nn::settings::LanguageCode::Make(...) for all 13 languages.
+    const HostSettings saved = host_settings();
+    GuestMemory mem;
+    HleTable hle;
+    register_nn_oe(hle);
+    const GuestAddr get_lang = hle.find("_ZN2nn2oe18GetDesiredLanguageEv");
+    CHECK(get_lang != 0);
+    auto pack8 = [](const char* s) {
+        std::uint64_t v = 0;
+        for (int i = 0; i < 8 && s[i]; ++i) v |= static_cast<std::uint64_t>(static_cast<unsigned char>(s[i])) << (8 * i);
+        return v;
+    };
+    for (int i = 1; i < 14; ++i) {
+        const GameLanguage lang = kGameLanguageChoices[i];
+        HostSettings s = saved;
+        s.language = lang;
+        update_host_settings(s, false);
+        CHECK(host_language() == lang);
+        CHECK(host_effective_language() == lang);
+        GuestContext ctx;
+        hle.call(get_lang, ctx, mem);
+        CHECK(ctx.x[0] == pack8(game_language_nvn_code(lang)));
+    }
+    update_host_settings(saved, false);
+
+    // 5. launcher_strings(lang) and launcher_ui_font_face(lang) are non-null/non-empty across all 14 values.
+    for (int i = 0; i < 14; ++i) {
+        const GameLanguage lang = kGameLanguageChoices[i];
+        const LauncherStrings& t = launcher_strings(lang);
+        CHECK(t.window_title && t.window_title[0]);
+        CHECK(t.header_subtitle && t.header_subtitle[0]);
+        CHECK(t.tab_video && t.tab_video[0]);
+        CHECK(t.tab_vr && t.tab_vr[0]);
+        CHECK(t.tab_audio_controls && t.tab_audio_controls[0]);
+        CHECK(t.lbl_language && t.lbl_language[0]);
+        CHECK(t.btn_play && t.btn_play[0]);
+        CHECK(t.btn_reset && t.btn_reset[0]);
+        CHECK(t.btn_save && t.btn_save[0]);
+        CHECK(t.audio_no_active && t.audio_no_active[0]);
+        CHECK(t.toast_saved && t.toast_saved[0]);
+        CHECK(t.toast_height_reset && t.toast_height_reset[0]);
+        for (int k = 0; k < 3; ++k) CHECK(t.win_mode_items[k] && t.win_mode_items[k][0]);
+        for (int k = 0; k < 3; ++k) CHECK(t.res_scale_items[k] && t.res_scale_items[k][0]);
+        for (int k = 0; k < 4; ++k) CHECK(t.aniso_items[k] && t.aniso_items[k][0]);
+        for (int k = 0; k < 3; ++k) CHECK(t.post_items[k] && t.post_items[k][0]);
+        for (int k = 0; k < 3; ++k) CHECK(t.present_items[k] && t.present_items[k][0]);
+        for (int k = 0; k < 6; ++k) CHECK(t.fps_items[k] && t.fps_items[k][0]);
+        for (int k = 0; k < 4; ++k) CHECK(t.controller_style_items[k] && t.controller_style_items[k][0]);
+        for (int k = 0; k < 9; ++k) CHECK(t.kb_keys[k] && t.kb_keys[k][0] && t.kb_descs[k] && t.kb_descs[k][0]);
+        const wchar_t* face = launcher_ui_font_face(lang);
+        CHECK(face && face[0]);
+    }
+    CHECK(std::wstring(launcher_ui_font_face(GameLanguage::Ja)) == L"Yu Gothic UI");
+    CHECK(std::wstring(launcher_ui_font_face(GameLanguage::Ko)) == L"Malgun Gothic");
+    CHECK(std::wstring(launcher_ui_font_face(GameLanguage::ZhCn)) == L"Microsoft YaHei UI");
+    CHECK(std::wstring(launcher_ui_font_face(GameLanguage::ZhTw)) == L"Microsoft JhengHei UI");
+}
+
 int main() {
     memory_and_hle_thunks();
     rom_paths_cannot_escape();
@@ -756,5 +850,6 @@ int main() {
     audio_dsp_mixer_and_out_tests();
     host_settings_ini_and_audio_pref_tests();
     controller_style_and_bffnt_icon_remap_tests();
+    game_language_and_launcher_i18n_tests();
     return test_result("runtime_test");
 }

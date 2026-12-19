@@ -14,7 +14,7 @@ A native Windows x64 PC port of **ARMS** (Nintendo Switch, v5.4.1) built via **A
   - **Desktop 16:9:** Windowed, borderless, or exclusive fullscreen on PC — no VR headset or OpenXR runtime required.
   - **VR (OpenXR 6DOF):** Stereo 90 Hz rendering (tested on Meta Quest 3 via Link / Air Link / Virtual Desktop) with first-person 6DOF combat camera, automatic 2D cinema screen in menus and pause, motion-controller punching, and dedicated VR FXAA + sharpening.
 - **Built-in Launcher & RecompLauncher Support:**
-  - DPI-aware Win32 launcher for display, audio, controller prompts, and VR settings (persisted to `arms_vr.ini`).
+  - Multi-language, DPI-aware Win32 launcher with Auto system detection and selector for all 13 ARMS languages (`en-US`, `ja`, `it`, `fr`, `fr-CA`, `de`, `es`, `es-419`, `nl`, `ru`, `ko`, `zh-CN`, `zh-TW`), plus display, audio, controller prompts, and VR settings (persisted to `arms_vr.ini`).
   - Ships with `recomplauncher.json` for Easy Setup, settings management, save backups, and direct Desktop/VR launch from [RecompLauncher](https://recomplauncher.com).
 - **Self-Contained Executable:** Statically linked Windows x64 binary — no external runtime DLLs required beyond Vulkan 1.3 GPU drivers.
 
@@ -77,7 +77,7 @@ ctest --test-dir build-play --output-on-failure
 ### 3. Package a Portable Release (without game files)
 
 ```powershell
-python src/tools/package_release.py --build-dir build-play --version v1.0.1
+python src/tools/package_release.py --build-dir build-play --version v1.2.0
 ```
 
 The portable folder and ZIP archive are created under `dist/` after an automated safety audit verifies that no proprietary game files are included.

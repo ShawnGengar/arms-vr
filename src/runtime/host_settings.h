@@ -48,6 +48,24 @@ enum class ControllerStyle : std::uint8_t {
     PlayStation = 3, // PlayStation Cross/Circle/Triangle/Square labels + Western confirm/back
 };
 
+// All 13 languages bundled in ARMS v5.4.1 RomFS (Message/* and Font/BmpFont_*), plus Auto (Windows UI language).
+enum class GameLanguage : std::uint8_t {
+    Auto = 0,
+    EnUs = 1,   // USen ("en-US")
+    Ja = 2,     // JPja ("ja")
+    It = 3,     // EUit ("it")
+    Fr = 4,     // EUfr ("fr")
+    FrCa = 5,   // USfr ("fr-CA")
+    De = 6,     // EUde ("de")
+    Es = 7,     // EUes ("es")
+    Es419 = 8,  // USes ("es-419")
+    Nl = 9,     // EUnl ("nl")
+    Ru = 10,    // EUru ("ru")
+    Ko = 11,    // KRko ("ko")
+    ZhCn = 12,  // CNzh ("zh-CN")
+    ZhTw = 13,  // TWzh ("zh-TW")
+};
+
 // Presentation target FPS. ARMS's simulation/physics (procCalc_) uses a fixed 1/60 s step (no global dt), so at
 // >60 FPS (90/120/144/240/Unlocked) rendering/presentation runs at the chosen target rate while procCalc_ stays
 // gated at 60 Hz to preserve real 1x gameplay speed without fast-forward.
@@ -71,6 +89,7 @@ struct HostSettings {
     AnisotropyLevel anisotropy = AnisotropyLevel::Off;
     PostProcessMode post_process = PostProcessMode::Off;
     ControllerStyle controller_style = ControllerStyle::Auto;
+    GameLanguage language = GameLanguage::Auto;
     float vr_world_scale = 12.5f;    // ARMS game units per metre in 6DOF VR [4.0 .. 40.0]
     float vr_fp_height = 1.43f;      // First-person eye height above fighter root in metres [0.6 .. 2.2] (~17.88 game units)
     float vr_fp_forward = 0.33f;     // First-person forward offset past skull in metres [0.0 .. 0.8]
@@ -115,6 +134,41 @@ PostProcessMode post_process_mode_from_string(std::string_view s);
 const char* controller_style_to_string(ControllerStyle style);
 ControllerStyle controller_style_from_string(std::string_view s);
 ControllerStyle resolve_controller_style(ControllerStyle pref, bool vr_active, bool xinput_connected);
+
+const char* game_language_to_string(GameLanguage lang);
+GameLanguage game_language_from_string(std::string_view s);
+GameLanguage detect_system_game_language();
+GameLanguage resolve_game_language(GameLanguage pref);
+const char* game_language_nvn_code(GameLanguage lang);
+
+inline constexpr GameLanguage kGameLanguageChoices[14] = {
+    GameLanguage::Auto, GameLanguage::EnUs, GameLanguage::Ja,    GameLanguage::It,   GameLanguage::Fr,
+    GameLanguage::FrCa, GameLanguage::De,   GameLanguage::Es,    GameLanguage::Es419, GameLanguage::Nl,
+    GameLanguage::Ru,   GameLanguage::Ko,   GameLanguage::ZhCn,  GameLanguage::ZhTw,
+};
+inline constexpr const wchar_t* kGameLanguageNativeNames[13] = {
+    L"English (US)",
+    L"日本語 (Japanese)",
+    L"Italiano",
+    L"Français (Europe)",
+    L"Français (Canada)",
+    L"Deutsch",
+    L"Español (España)",
+    L"Español (Latinoamérica)",
+    L"Nederlands",
+    L"Русский (Russian)",
+    L"한국어 (Korean)",
+    L"简体中文 (Simplified Chinese)",
+    L"繁體中文 (Traditional Chinese)",
+};
+inline int game_language_index(GameLanguage lang) {
+    for (int i = 0; i < 14; ++i)
+        if (kGameLanguageChoices[i] == lang) return i;
+    return 0;
+}
+inline GameLanguage game_language_from_index(long long i) {
+    return (i >= 0 && i < 14) ? kGameLanguageChoices[i] : GameLanguage::Auto;
+}
 
 inline constexpr ControllerStyle kControllerStyleChoices[] = {
     ControllerStyle::Auto,
@@ -181,6 +235,8 @@ AnisotropyLevel host_anisotropy();
 std::uint8_t host_anisotropy_max();  // 0, 4, 8, or 16
 PostProcessMode host_post_process();
 ControllerStyle host_controller_style();
+GameLanguage host_language();
+GameLanguage host_effective_language();
 float host_vr_world_scale();
 float host_vr_fp_height();
 float host_vr_fp_forward();

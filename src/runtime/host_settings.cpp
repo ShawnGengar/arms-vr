@@ -11,6 +11,16 @@
 #include <mutex>
 #include <sstream>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace armsvr {
 namespace {
 
@@ -71,6 +81,7 @@ struct GlobalSettingsState {
     std::atomic<std::uint8_t> anisotropy{static_cast<std::uint8_t>(AnisotropyLevel::Off)};
     std::atomic<std::uint8_t> post_process{static_cast<std::uint8_t>(PostProcessMode::Off)};
     std::atomic<std::uint8_t> controller_style{static_cast<std::uint8_t>(ControllerStyle::Auto)};
+    std::atomic<std::uint8_t> language{static_cast<std::uint8_t>(GameLanguage::Auto)};
     std::atomic<float> vr_world_scale{12.5f};
     std::atomic<float> vr_fp_height{1.43f};
     std::atomic<float> vr_fp_forward{0.33f};
@@ -94,6 +105,10 @@ struct GlobalSettingsState {
         anisotropy.store(static_cast<std::uint8_t>(settings.anisotropy), std::memory_order_relaxed);
         post_process.store(static_cast<std::uint8_t>(settings.post_process), std::memory_order_relaxed);
         controller_style.store(static_cast<std::uint8_t>(settings.controller_style), std::memory_order_relaxed);
+        GameLanguage lang = settings.language;
+        if (const char* e = std::getenv("ARMSVR_LANGUAGE"); e && e[0])
+            lang = game_language_from_string(e);
+        language.store(static_cast<std::uint8_t>(lang), std::memory_order_relaxed);
         vr_world_scale.store(std::clamp(settings.vr_world_scale, 4.0f, 40.0f), std::memory_order_relaxed);
         vr_fp_height.store(std::clamp(settings.vr_fp_height, 0.6f, 2.2f), std::memory_order_relaxed);
         vr_fp_forward.store(std::clamp(settings.vr_fp_forward, 0.0f, 0.8f), std::memory_order_relaxed);
@@ -263,6 +278,84 @@ ControllerStyle resolve_controller_style(ControllerStyle pref, bool vr_active, b
     return xinput_connected ? ControllerStyle::XboxQuest3 : ControllerStyle::Nintendo;
 }
 
+const char* game_language_to_string(GameLanguage lang) {
+    switch (lang) {
+        case GameLanguage::EnUs:  return "en-US";
+        case GameLanguage::Ja:    return "ja";
+        case GameLanguage::It:    return "it";
+        case GameLanguage::Fr:    return "fr";
+        case GameLanguage::FrCa:  return "fr-CA";
+        case GameLanguage::De:    return "de";
+        case GameLanguage::Es:    return "es";
+        case GameLanguage::Es419: return "es-419";
+        case GameLanguage::Nl:    return "nl";
+        case GameLanguage::Ru:    return "ru";
+        case GameLanguage::Ko:    return "ko";
+        case GameLanguage::ZhCn:  return "zh-CN";
+        case GameLanguage::ZhTw:  return "zh-TW";
+        case GameLanguage::Auto:
+        default:                  return "auto";
+    }
+}
+
+GameLanguage game_language_from_string(std::string_view s) {
+    std::string low = to_lower_ascii(trim_sv(s));
+    std::replace(low.begin(), low.end(), '_', '-');
+    if (low.empty() || low == "auto" || low == "system") return GameLanguage::Auto;
+    if (low == "en-us" || low == "en-gb" || low == "usen" || low == "euen" || low == "en" || low.starts_with("en-"))
+        return GameLanguage::EnUs;
+    if (low == "ja" || low == "jpja" || low.starts_with("ja-")) return GameLanguage::Ja;
+    if (low == "it" || low == "euit" || low.starts_with("it-")) return GameLanguage::It;
+    if (low == "fr-ca" || low == "usfr") return GameLanguage::FrCa;
+    if (low == "fr" || low == "eufr" || low.starts_with("fr-")) return GameLanguage::Fr;
+    if (low == "de" || low == "eude" || low.starts_with("de-")) return GameLanguage::De;
+    if (low == "es-es" || low == "eues" || low == "es") return GameLanguage::Es;
+    if (low == "es-419" || low == "uses" || low.starts_with("es-")) return GameLanguage::Es419;
+    if (low == "nl" || low == "eunl" || low.starts_with("nl-")) return GameLanguage::Nl;
+    if (low == "ru" || low == "euru" || low.starts_with("ru-")) return GameLanguage::Ru;
+    if (low == "ko" || low == "krko" || low.starts_with("ko-")) return GameLanguage::Ko;
+    if (low == "zh-tw" || low == "zh-hk" || low == "zh-mo" || low == "twzh" || low.starts_with("zh-hant"))
+        return GameLanguage::ZhTw;
+    if (low == "zh-cn" || low == "zh-sg" || low == "cnzh" || low == "zh" || low.starts_with("zh-hans") ||
+        low.starts_with("zh-"))
+        return GameLanguage::ZhCn;
+    return GameLanguage::Auto;
+}
+
+GameLanguage detect_system_game_language() {
+#ifdef _WIN32
+    ULONG num_langs = 0;
+    ULONG buf_chars = 0;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &num_langs, nullptr, &buf_chars) && buf_chars > 0) {
+        std::wstring buf(buf_chars, L'\0');
+        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &num_langs, buf.data(), &buf_chars)) {
+            const wchar_t* p = buf.c_str();
+            const wchar_t* end = buf.c_str() + buf_chars;
+            while (p < end && *p) {
+                std::string tag;
+                while (p < end && *p) {
+                    if (*p < 0x80) tag.push_back(static_cast<char>(*p));
+                    ++p;
+                }
+                ++p;
+                const GameLanguage detected = game_language_from_string(tag);
+                if (detected != GameLanguage::Auto) return detected;
+            }
+        }
+    }
+#endif
+    return GameLanguage::EnUs;
+}
+
+GameLanguage resolve_game_language(GameLanguage pref) {
+    return (pref == GameLanguage::Auto) ? detect_system_game_language() : pref;
+}
+
+const char* game_language_nvn_code(GameLanguage lang) {
+    const GameLanguage eff = resolve_game_language(lang);
+    return game_language_to_string(eff);
+}
+
 const char* target_fps_to_string(TargetFps fps) {
     switch (fps) {
         case TargetFps::Fps90: return "90";
@@ -337,6 +430,7 @@ std::string serialize_host_settings(const HostSettings& s) {
     oss << "anisotropy=" << anisotropy_level_to_string(s.anisotropy) << "\n";
     oss << "post_process=" << post_process_mode_to_string(s.post_process) << "\n";
     oss << "controller_style=" << controller_style_to_string(s.controller_style) << "\n";
+    oss << "language=" << game_language_to_string(s.language) << "\n";
     oss << "vr_world_scale=" << format_ini_float(std::clamp(s.vr_world_scale, 4.0f, 40.0f)) << "\n";
     oss << "vr_fp_height=" << format_ini_float(std::clamp(s.vr_fp_height, 0.6f, 2.2f)) << "\n";
     oss << "vr_fp_forward=" << format_ini_float(std::clamp(s.vr_fp_forward, 0.0f, 0.8f)) << "\n";
@@ -386,6 +480,7 @@ HostSettings parse_host_settings(std::string_view ini_text) {
         else if (key == "anisotropy") out.anisotropy = anisotropy_level_from_string(val);
         else if (key == "post_process") out.post_process = post_process_mode_from_string(val);
         else if (key == "controller_style") out.controller_style = controller_style_from_string(val);
+        else if (key == "language") out.language = game_language_from_string(val);
         else if (key == "vr_world_scale") out.vr_world_scale = parse_clamped_float(val, out.vr_world_scale, 4.0f, 40.0f);
         else if (key == "vr_fp_height") out.vr_fp_height = parse_clamped_float(val, out.vr_fp_height, 0.6f, 2.2f);
         else if (key == "vr_fp_forward") out.vr_fp_forward = parse_clamped_float(val, out.vr_fp_forward, 0.0f, 0.8f);
@@ -540,6 +635,15 @@ PostProcessMode host_post_process() {
 ControllerStyle host_controller_style() {
     ensure_fast_initialized();
     return static_cast<ControllerStyle>(global_state().controller_style.load(std::memory_order_relaxed));
+}
+
+GameLanguage host_language() {
+    ensure_fast_initialized();
+    return static_cast<GameLanguage>(global_state().language.load(std::memory_order_relaxed));
+}
+
+GameLanguage host_effective_language() {
+    return resolve_game_language(host_language());
 }
 
 float host_vr_world_scale() {

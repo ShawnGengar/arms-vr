@@ -3,6 +3,7 @@
 #include <iterator>
 
 #include "runtime/hle.h"
+#include "runtime/host_settings.h"
 
 namespace armsvr {
 namespace {
@@ -20,15 +21,18 @@ void display_version(GuestContext& c, GuestMemory& m) {
     if (m.contains(c.x[0], 16)) std::memcpy(m.host(c.x[0]), "5.4.1\0\0\0\0\0\0\0\0\0\0", 16);
 }
 
-// LanguageCode (8-byte string, returned by value in x0). shortcut: fixed to Italian; read the Windows UI language later.
-void desired_language(GuestContext& c, GuestMemory&) { c.x[0] = 'i' | (static_cast<std::uint64_t>('t') << 8); }
-
-// nn::settings::LanguageCode::Make(Language): the code for a Language enum value, packed like above.
+// nn::settings::LanguageCode::Make(Language): the code for a Language enum value, packed into an 8-byte integer.
 std::uint64_t pack(const char* s) {
     std::uint64_t v = 0;
     for (int i = 0; i < 8 && s[i]; ++i) v |= static_cast<std::uint64_t>(static_cast<unsigned char>(s[i])) << (8 * i);
     return v;
 }
+
+// LanguageCode (8-byte string, returned by value in x0) from the user's selected game language (or Windows UI language when Auto).
+void desired_language(GuestContext& c, GuestMemory&) {
+    c.x[0] = pack(game_language_nvn_code(host_effective_language()));
+}
+
 void language_code_make(GuestContext& c, GuestMemory&) {
     static const char* const kCodes[] = {"ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt",
                                          "ru", "zh-TW", "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant"};

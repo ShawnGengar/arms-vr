@@ -114,6 +114,7 @@
         { "path": "{data}/arms_vr.ini" }
       ],
       "new": {
+        "Host/language": "auto",
         "Host/window_mode": "windowed",
         "Host/resolution_scale": "1x",
         "Host/target_fps": "60",
@@ -132,6 +133,29 @@
     }
   ],
   "settings": [
+    {
+      "id": "language",
+      "label": "Language",
+      "help": "In-game and launcher language. Auto follows your Windows UI language.",
+      "group": "General",
+      "choices": [
+        { "label": "Auto (System Language)", "set": { "Host/language": "auto" } },
+        { "label": "English (US)", "set": { "Host/language": "en-US" } },
+        { "label": "日本語 (Japanese)", "set": { "Host/language": "ja" } },
+        { "label": "Italiano", "set": { "Host/language": "it" } },
+        { "label": "Français (Europe)", "set": { "Host/language": "fr" } },
+        { "label": "Français (Canada)", "set": { "Host/language": "fr-CA" } },
+        { "label": "Deutsch", "set": { "Host/language": "de" } },
+        { "label": "Español (España)", "set": { "Host/language": "es" } },
+        { "label": "Español (Latinoamérica)", "set": { "Host/language": "es-419" } },
+        { "label": "Nederlands", "set": { "Host/language": "nl" } },
+        { "label": "Русский (Russian)", "set": { "Host/language": "ru" } },
+        { "label": "한국어 (Korean)", "set": { "Host/language": "ko" } },
+        { "label": "简体中文 (Simplified Chinese)", "set": { "Host/language": "zh-CN" } },
+        { "label": "繁體中文 (Traditional Chinese)", "set": { "Host/language": "zh-TW" } }
+      ],
+      "defaults": { "Host/language": "auto" }
+    },
     {
       "id": "launch_mode",
       "label": "Launch Mode",

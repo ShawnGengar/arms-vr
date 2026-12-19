@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "app/launcher.h"
+#include "app/launcher_i18n.h"
 
 #include <algorithm>
 #include <array>
@@ -366,6 +367,7 @@ enum WidgetId : int {
     kWidTabVr = 101,
     kWidTabAudioControls = 102,
     // Tab 0: Generale / Video
+    kWidDropLanguage = 199,
     kWidDropWinMode = 200,
     kWidDropResScale = 201,
     kWidDropAniso = 202,
@@ -478,25 +480,28 @@ struct LauncherState {
 
     int S(int dip) const { return MulDiv(dip, dpi, 96); }
     float Sf(float dip) const { return dip * (static_cast<float>(dpi) / 96.0f); }
+    GameLanguage effective_lang() const { return resolve_game_language(result.settings.language); }
+    const LauncherStrings& tr() const { return launcher_strings(result.settings.language); }
 
     void create_fonts() {
         destroy_fonts();
-        auto mk = [&](int pt, int weight, BOOL italic, const wchar_t* face = L"Segoe UI") -> HFONT {
+        const wchar_t* ui_face = launcher_ui_font_face(effective_lang());
+        auto mk = [&](int pt, int weight, BOOL italic, const wchar_t* face) -> HFONT {
             return CreateFontW(-MulDiv(pt, dpi, 72), 0, 0, 0, weight, italic, FALSE, FALSE, DEFAULT_CHARSET,
                                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS,
                                face);
         };
         f_logo    = mk(24, FW_BLACK, TRUE, L"Segoe UI Black");
-        f_title   = mk(15, FW_BLACK, TRUE, L"Segoe UI");
-        f_tab     = mk(11, FW_EXTRABOLD, TRUE, L"Segoe UI");
-        f_cta     = mk(15, FW_BLACK, TRUE, L"Segoe UI");
-        f_cta_sub = mk(7, FW_BOLD, FALSE, L"Segoe UI");
-        f_tag     = mk(9, FW_EXTRABOLD, TRUE, L"Segoe UI");
-        f_btn     = mk(9, FW_EXTRABOLD, TRUE, L"Segoe UI");
-        f_label   = mk(10, FW_SEMIBOLD, FALSE, L"Segoe UI");
-        f_body    = mk(9, FW_NORMAL, FALSE, L"Segoe UI");
-        f_small   = mk(8, FW_NORMAL, FALSE, L"Segoe UI");
-        f_micro   = mk(7, FW_SEMIBOLD, FALSE, L"Segoe UI");
+        f_title   = mk(15, FW_BLACK, TRUE, ui_face);
+        f_tab     = mk(11, FW_EXTRABOLD, TRUE, ui_face);
+        f_cta     = mk(15, FW_BLACK, TRUE, ui_face);
+        f_cta_sub = mk(7, FW_BOLD, FALSE, ui_face);
+        f_tag     = mk(9, FW_EXTRABOLD, TRUE, ui_face);
+        f_btn     = mk(9, FW_EXTRABOLD, TRUE, ui_face);
+        f_label   = mk(10, FW_SEMIBOLD, FALSE, ui_face);
+        f_body    = mk(9, FW_NORMAL, FALSE, ui_face);
+        f_small   = mk(8, FW_NORMAL, FALSE, ui_face);
+        f_micro   = mk(7, FW_SEMIBOLD, FALSE, ui_face);
         f_value   = mk(10, FW_BOLD, FALSE, L"Consolas");
     }
 
@@ -513,7 +518,7 @@ struct LauncherState {
 
     void refresh_audio_devices() {
         audio_devices = audio::enumerate_output_devices();
-        default_audio_name = L"Nessun dispositivo attivo";
+        default_audio_name.clear();
         for (const auto& d : audio_devices) {
             if (d.is_default) {
                 default_audio_name = utf8_to_wide(d.name);
@@ -542,35 +547,45 @@ struct LauncherState {
 
     // ---- Dropdown options / selection helpers ----
     std::vector<std::wstring> dropdown_items(WidgetId id) const {
+        const LauncherStrings& t = tr();
         switch (id) {
+            case kWidDropLanguage: {
+                std::vector<std::wstring> v;
+                v.reserve(14);
+                const GameLanguage det = detect_system_game_language();
+                const int det_idx = game_language_index(det) - 1;
+                const wchar_t* det_name = (det_idx >= 0 && det_idx < 13) ? kGameLanguageNativeNames[det_idx]
+                                                                         : kGameLanguageNativeNames[0];
+                v.push_back(std::wstring(t.auto_lang_prefix) + L" (" + det_name + L")");
+                for (int i = 0; i < 13; ++i) v.emplace_back(kGameLanguageNativeNames[i]);
+                return v;
+            }
             case kWidDropWinMode:
-                return {L"Finestra", L"Senza bordi (Borderless Fullscreen)", L"Schermo intero"};
+                return {t.win_mode_items[0], t.win_mode_items[1], t.win_mode_items[2]};
             case kWidDropResScale:
-                return {L"1x (1080p nativa)", L"1.5x (1440p \u2014 2880x1620)", L"2x (4K \u2014 3840x2160)"};
+                return {t.res_scale_items[0], t.res_scale_items[1], t.res_scale_items[2]};
             case kWidDropAniso:
-                return {L"Off (Predefinito del gioco)", L"4x (Sampler 3D)", L"8x (Sampler 3D)",
-                        L"16x (Massimo, Sampler 3D)"};
+                return {t.aniso_items[0], t.aniso_items[1], t.aniso_items[2], t.aniso_items[3]};
             case kWidDropPost:
-                return {L"Off (Blit diretto)", L"FXAA (Anti-aliasing rapido)", L"FSR 1.0 (EASU + RCAS)"};
+                return {t.post_items[0], t.post_items[1], t.post_items[2]};
             case kWidDropPresent:
-                return {L"Auto (MAILBOX se disponibile, altrimenti FIFO)", L"MAILBOX (Triplo buffering, bassa latenza)",
-                        L"FIFO (VSync hardware)"};
+                return {t.present_items[0], t.present_items[1], t.present_items[2]};
             case kWidDropTargetFps: {
                 std::vector<std::wstring> v;
-                for (const wchar_t* l : kTargetFpsLabels) v.emplace_back(l);
+                for (const wchar_t* l : t.fps_items) v.emplace_back(l);
                 return v;
             }
             case kWidDropControllerStyle: {
                 std::vector<std::wstring> v;
-                for (const wchar_t* l : kControllerStyleLabels) v.emplace_back(l);
+                for (const wchar_t* l : t.controller_style_items) v.emplace_back(l);
                 return v;
             }
             case kWidDropAudio: {
                 std::vector<std::wstring> v;
-                v.emplace_back(L"Predefinito di Windows (eMultimedia, automatico)");
+                v.emplace_back(t.audio_default_item);
                 for (const auto& d : audio_devices) {
                     std::wstring label = utf8_to_wide(d.name);
-                    if (d.is_default) label += L" [Predefinito]";
+                    if (d.is_default) label += t.audio_default_suffix;
                     v.push_back(std::move(label));
                 }
                 return v;
@@ -583,6 +598,8 @@ struct LauncherState {
     int dropdown_selected(WidgetId id) const {
         const HostSettings& hs = result.settings;
         switch (id) {
+            case kWidDropLanguage:
+                return game_language_index(hs.language);
             case kWidDropWinMode:
                 return hs.window_mode == WindowMode::Borderless ? 1 : (hs.window_mode == WindowMode::Fullscreen ? 2 : 0);
             case kWidDropResScale:
@@ -616,6 +633,11 @@ struct LauncherState {
     void apply_dropdown_selection(WidgetId id, int idx) {
         HostSettings& hs = result.settings;
         switch (id) {
+            case kWidDropLanguage:
+                hs.language = game_language_from_index(idx);
+                create_fonts();
+                if (hwnd) SetWindowTextW(hwnd, tr().window_title);
+                break;
             case kWidDropWinMode:
                 hs.window_mode = (idx == 1) ? WindowMode::Borderless : (idx == 2) ? WindowMode::Fullscreen : WindowMode::Windowed;
                 break;
@@ -911,11 +933,11 @@ struct LauncherState {
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         // Title & Subtitle
+        const LauncherStrings& t = tr();
         canvas.draw_text(f_title, kColYellow, {S(182), S(14), S(580), S(44)}, L"PC VR LAUNCHER",
                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        canvas.draw_text(f_small, kColTextSec, {S(184), S(45), S(590), S(66)},
-                         L"STATIC RECOMPILATION  \u00b7  VULKAN 1.3  \u00b7  OPENXR 6DOF",
-                         DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        canvas.draw_text(f_small, kColTextSec, {S(184), S(45), S(590), S(66)}, t.header_subtitle,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         // OpenXR status slanted badge (right)
         const bool xr_ready = opts.openxr_compiled;
@@ -923,17 +945,17 @@ struct LauncherState {
         const Color pill_bd = xr_ready ? kColGreenOk : kColMagenta;
         const Color pill_tx = xr_ready ? kColGreenOk : Color{0xFF, 0x99, 0xBC, 0xFF};
         canvas.draw_slanted_box(Sf(606.0f), Sf(14.0f), Sf(290.0f), Sf(32.0f), Sf(10.0f), pill_bg, Sf(2.0f), pill_bd);
-        std::wstring xr_lbl = L"OPENXR: BUILD DESKTOP";
+        std::wstring xr_lbl = t.xr_desktop_build;
         if (xr_ready) {
             xr_lbl = opts.openxr_runtime_name.empty()
-                         ? L"OPENXR: PRONTO (VR ATTIVO)"
-                         : (L"OPENXR: " + utf8_to_wide(opts.openxr_runtime_name));
+                         ? std::wstring(t.xr_ready_active)
+                         : (std::wstring(t.xr_prefix) + utf8_to_wide(opts.openxr_runtime_name));
         }
         canvas.draw_text(f_small, pill_tx, {S(620), S(14), S(884), S(46)}, xr_lbl.c_str(),
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         const std::wstring data_lbl =
-            L"DATI: " + utf8_to_wide(opts.extracted_dir.empty() ? "extracted" : opts.extracted_dir);
+            std::wstring(t.data_prefix) + utf8_to_wide(opts.extracted_dir.empty() ? "extracted" : opts.extracted_dir);
         canvas.draw_text(f_small, kColTextMuted, {S(606), S(50), S(896), S(68)}, data_lbl.c_str(),
                          DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -949,10 +971,11 @@ struct LauncherState {
             const wchar_t* label;
             int x;
         };
+        const LauncherStrings& t = tr();
         const TabDef tabs[3] = {
-            {kWidTabVideo, L"GENERALE / VIDEO", 24},
-            {kWidTabVr, L"IMPOSTAZIONI VR", 317},
-            {kWidTabAudioControls, L"AUDIO & COMANDI", 610},
+            {kWidTabVideo, t.tab_video, 24},
+            {kWidTabVr, t.tab_vr, 317},
+            {kWidTabAudioControls, t.tab_audio_controls, 610},
         };
         for (int i = 0; i < 3; ++i) {
             const DipRect r{tabs[i].x, 96, 286, 42, 14};
@@ -986,10 +1009,11 @@ struct LauncherState {
     }
 
     void paint_tab_video() {
+        const LauncherStrings& t = tr();
         draw_card(24, 148, 872, 444);
-        draw_section_tag(38, 160, 326, 26, L"VIDEO, RISOLUZIONE & DISPLAY", kColYellow, kColInk);
-        canvas.draw_text(f_small, kColCyan, {S(630), S(162), S(878), S(186)},
-                         L"ALT+INVIO: SCHERMO INTERO IN GIOCO", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        draw_section_tag(38, 160, 326, 26, t.sec_video, kColYellow, kColInk);
+        canvas.draw_text(f_small, kColCyan, {S(580), S(162), S(878), S(186)}, t.hint_fullscreen_hotkey,
+                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         struct DropRow {
             WidgetId id;
@@ -997,92 +1021,87 @@ struct LauncherState {
             const wchar_t* hint;
         };
         const DropRow rows[] = {
-            {kWidDropWinMode, L"Modalit\u00e0 finestra", L"Alt+Invio in gioco"},
-            {kWidDropResScale, L"Scala risoluzione interna", L"Solo Desktop 16:9"},
-            {kWidDropAniso, L"Filtro Anisotropico", L"Nitidezza superfici 3D"},
-            {kWidDropPost, L"Post-processing / Upscaling", L"Solo uscita Desktop"},
-            {kWidDropPresent, L"Present Mode (Swapchain)", L"Latenza / VSync"},
-            {kWidDropTargetFps, L"Target FPS (Presentazione)", L"Simulazione fissa 60 Hz (1x)"},
+            {kWidDropLanguage, t.lbl_language, t.hint_language},
+            {kWidDropWinMode, t.lbl_win_mode, t.hint_win_mode},
+            {kWidDropResScale, t.lbl_res_scale, t.hint_res_scale},
+            {kWidDropAniso, t.lbl_aniso, t.hint_aniso},
+            {kWidDropPost, t.lbl_post, t.hint_post},
+            {kWidDropPresent, t.lbl_present, t.hint_present},
+            {kWidDropTargetFps, t.lbl_target_fps, t.hint_target_fps},
         };
 
-        int y = 200;
+        int y = 196;
         for (const auto& row : rows) {
-            canvas.draw_text(f_label, kColTextPri, {S(42), S(y), S(292), S(y + 34)}, row.label,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            draw_dropdown_widget(row.id, {302, y, 408, 34, 0});
-            canvas.draw_text(f_small, kColTextMuted, {S(722), S(y), S(880), S(y + 34)}, row.hint,
+            canvas.draw_text(f_label, kColTextPri, {S(42), S(y), S(292), S(y + 32)}, row.label,
                              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            y += 46;
+            draw_dropdown_widget(row.id, {302, y, 408, 32, 0});
+            canvas.draw_text(f_small, kColTextMuted, {S(722), S(y), S(880), S(y + 32)}, row.hint,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            y += 40;
         }
 
         // Crisp separator
-        canvas.fill_solid_rect(S(40), S(482), S(880), S(484), kColBorder);
+        canvas.fill_solid_rect(S(40), S(478), S(880), S(480), kColBorder);
 
         // FPS Counter Toggle
-        draw_toggle_row(kWidTogShowFps, 40, 494, 840, 46, L"Mostra contatore FPS",
-                        L"Overlay prestazioni in alto a sinistra e barra del titolo", result.settings.show_fps,
-                        L"ATTIVO", L"DISATTIVO", kColCyan);
+        draw_toggle_row(kWidTogShowFps, 40, 488, 840, 44, t.tog_show_fps, t.tog_show_fps_desc, result.settings.show_fps,
+                        t.pill_on, t.pill_off, kColCyan);
 
-        canvas.draw_text(f_small, kColTextMuted, {S(44), S(554), S(876), S(578)},
-                         L"\u2022 Tutte le opzioni sono salvate in arms_vr.ini e sincronizzate con il menu rapido F1 in gioco.",
+        canvas.draw_text(f_small, kColTextMuted, {S(44), S(544), S(876), S(576)}, t.video_footer_note,
                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
     void paint_tab_vr() {
+        const LauncherStrings& t = tr();
         // Auto-resolution info strip (explicitly NO resolution selector in VR tab)
         canvas.draw_rrect(Sf(24.0f), Sf(148.0f), Sf(872.0f), Sf(36.0f), Sf(5.0f), kColCyanDark, Sf(1.5f), kColCyan);
         canvas.draw_slanted_box(Sf(32.0f), Sf(154.0f), Sf(126.0f), Sf(24.0f), Sf(8.0f), kColCyan, 0.0f, kColCyan);
-        canvas.draw_text(f_tag, kColInk, {S(38), S(154), S(152), S(178)}, L"AUTO 90 FPS",
+        canvas.draw_text(f_tag, kColInk, {S(38), S(154), S(152), S(178)}, t.vr_auto_badge,
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        canvas.draw_text(f_small, kColTextPri, {S(168), S(148), S(884), S(184)},
-                         L"La risoluzione VR \u00e8 gestita automaticamente per mantenere 90 FPS stereo sul visore OpenXR.",
+        canvas.draw_text(f_small, kColTextPri, {S(168), S(148), S(884), S(184)}, t.vr_auto_info,
                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         // Upper card: 5 clean VR toggles with comfortable breathing room
         draw_card(24, 196, 872, 266);
-        draw_section_tag(38, 208, 320, 24, L"QUALIT\u00c0 & PRESTAZIONI OPENXR", kColCyan, kColInk);
+        draw_section_tag(38, 208, 320, 24, t.sec_vr_quality, kColCyan, kColInk);
 
         const HostSettings& hs = result.settings;
-        draw_toggle_row(kWidTogVrFxaa, 38, 244, 844, 38, L"Anti-Aliasing VR (FXAA)",
-                        L"Anti-aliasing nel blit stereo OpenXR", hs.vr_fxaa, L"FXAA ON", L"OFF", kColCyan);
-        draw_toggle_row(kWidTogVrSharpen, 38, 286, 844, 38, L"Sharpening VR",
-                        L"Nitidezza adattiva leggera sui dettagli", hs.vr_sharpening, L"ON", L"OFF", kColCyan);
-        draw_toggle_row(kWidTogVrMirror, 38, 328, 844, 38, L"Mirror Desktop in VR",
-                        L"Anteprima sul monitor (Off = massimi FPS)", hs.vr_desktop_mirror, L"ON 30 HZ", L"OFF",
-                        kColCyan);
-        draw_toggle_row(kWidTogVrShadows, 38, 370, 844, 38, L"Ottimizzazione Ombre Eye 1",
-                        L"Riusa le shadow map di Eye 0 su Eye 1", hs.vr_skip_eye1_shadows, L"SALTA EYE 1", L"COMPLETE",
-                        kColCyan);
-        draw_toggle_row(kWidTogVrDynRes, 38, 412, 844, 38, L"Risoluzione dinamica interna",
-                        L"Scaler interno nativo ARMS in combattimento", hs.vr_dynamic_res, L"DINAMICA", L"BLOCCATA",
-                        kColMagenta);
+        draw_toggle_row(kWidTogVrFxaa, 38, 244, 844, 38, t.vr_fxaa_lbl, t.vr_fxaa_desc, hs.vr_fxaa, t.vr_fxaa_on,
+                        t.vr_fxaa_off, kColCyan);
+        draw_toggle_row(kWidTogVrSharpen, 38, 286, 844, 38, t.vr_sharpen_lbl, t.vr_sharpen_desc, hs.vr_sharpening,
+                        t.vr_sharpen_on, t.vr_sharpen_off, kColCyan);
+        draw_toggle_row(kWidTogVrMirror, 38, 328, 844, 38, t.vr_mirror_lbl, t.vr_mirror_desc, hs.vr_desktop_mirror,
+                        t.vr_mirror_on, t.vr_mirror_off, kColCyan);
+        draw_toggle_row(kWidTogVrShadows, 38, 370, 844, 38, t.vr_shadows_lbl, t.vr_shadows_desc,
+                        hs.vr_skip_eye1_shadows, t.vr_shadows_on, t.vr_shadows_off, kColCyan);
+        draw_toggle_row(kWidTogVrDynRes, 38, 412, 844, 38, t.vr_dynres_lbl, t.vr_dynres_desc, hs.vr_dynamic_res,
+                        t.vr_dynres_on, t.vr_dynres_off, kColMagenta);
 
         // Lower compact card: 6DOF camera eye height only (vr_world_scale stays fixed internally at 12.5)
         draw_card(24, 474, 872, 114, Color{0x44, 0x2A, 0x46, 0xFF});
-        draw_section_tag(38, 486, 266, 24, L"CALIBRAZIONE CAMERA 6DOF", kColMagenta, kColTextPri);
-        canvas.draw_text(f_small, kColTextMuted, {S(520), S(488), S(880), S(510)},
-                         L"Trascina, usa la rotellina o doppio clic per default",
-                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        draw_section_tag(38, 486, 266, 24, t.sec_vr_camera, kColMagenta, kColTextPri);
+        canvas.draw_text(f_small, kColTextMuted, {S(500), S(488), S(880), S(510)}, t.vr_slider_hint,
+                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         wchar_t eh_buf[32]{};
         std::swprintf(eh_buf, std::size(eh_buf), L"%.2f m", hs.vr_fp_height);
-        draw_slider_row(kWidSldVrFpHeight, 522, L"Altezza occhi", L"vr_fp_height  \u00b7  default 1.43 m",
-                        hs.vr_fp_height, kEyeHeightMin, kEyeHeightMax, kEyeHeightDef, eh_buf, L"0.60 m", L"2.20 m",
-                        kColMagenta);
+        draw_slider_row(kWidSldVrFpHeight, 522, t.vr_eye_height_lbl, t.vr_eye_height_sub, hs.vr_fp_height,
+                        kEyeHeightMin, kEyeHeightMax, kEyeHeightDef, eh_buf, L"0.60 m", L"2.20 m", kColMagenta);
     }
 
     void paint_controller_diagram_card(int x, int y, int w, int h) {
+        const LauncherStrings& t = tr();
         draw_card(x, y, w, h);
         const ControllerStyle pref_style = result.settings.controller_style;
         const bool has_xinput = desktop_input_probe_xinput();
         const ControllerStyle eff_style = resolve_controller_style(pref_style, opts.openxr_compiled, has_xinput);
-        const wchar_t* title = L"NINTENDO SWITCH / JOY-CON";
+        const wchar_t* title = t.ctrl_title_nintendo;
         if (eff_style == ControllerStyle::XboxQuest3) {
-            title = (pref_style == ControllerStyle::Auto) ? L"AUTO: XBOX / META QUEST 3" : L"XBOX / META QUEST 3";
+            title = (pref_style == ControllerStyle::Auto) ? t.ctrl_title_auto_xbox : t.ctrl_title_xbox;
         } else if (eff_style == ControllerStyle::PlayStation) {
-            title = L"PLAYSTATION (DUALSENSE)";
+            title = t.ctrl_title_ps;
         } else if (pref_style == ControllerStyle::Auto) {
-            title = L"AUTO: NINTENDO SWITCH";
+            title = t.ctrl_title_auto_nintendo;
         }
         draw_section_tag(x + 12, y + 10, w - 24, 24, title, kColCyan, kColInk);
 
@@ -1123,12 +1142,12 @@ struct LauncherState {
             canvas.draw_text(f_micro, kColTextSec, {S(cx - rad), S(cy + 1), S(cx + rad), S(cy + rad - 2)}, sub,
                              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         };
-        draw_stick(x + 76, y + 124, 24, L"LS", qx ? L"Muovi" : L"L3");
+        draw_stick(x + 76, y + 124, 24, L"LS", qx ? t.stick_move : L"L3");
         canvas.draw_rrect(Sf(static_cast<float>(x + 48)), Sf(static_cast<float>(y + 158)), Sf(56.0f), Sf(38.0f),
                           Sf(6.0f), kColCard, Sf(1.2f), pill_bd);
         canvas.draw_text(f_micro, kColTextPri, {S(x + 48), S(y + 161), S(x + 104), S(y + 178)}, L"D-Pad",
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        canvas.draw_text(f_micro, kColTextSec, {S(x + 48), S(y + 177), S(x + 104), S(y + 194)}, L"Menu",
+        canvas.draw_text(f_micro, kColTextSec, {S(x + 48), S(y + 177), S(x + 104), S(y + 194)}, t.dpad_menu,
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         draw_stick(x + w / 2 + 10, y + 174, 21, L"RS", L"R3");
 
@@ -1165,81 +1184,63 @@ struct LauncherState {
             draw_face(dx, dy + sp, L"B", L"xbA", {0xD6, 0x8E, 0x16, 0xFF}, kColYellow);
         }
 
-        const wchar_t* legend =
-            L"Nintendo fisico: Destra=A Conferma \u00b7 Sotto=B Indietro\n"
-            L"Alto=X \u00b7 Sinistra=Y \u00b7 LT/RT=ZL/ZR \u00b7 LB/RB=L/R";
+        const wchar_t* legend = t.legend_nintendo;
         if (eff_style == ControllerStyle::XboxQuest3) {
-            legend =
-                L"Xbox / Quest 3 Touch: A=Conferma \u00b7 B=Indietro \u00b7 X/Y=X/Y\n"
-                L"VR Touch: Stick SX muovi \u00b7 Pugni/Presa Motion \u00b7 L3 Parata \u00b7 R3 Ricentra";
+            legend = t.legend_xbox;
         } else if (eff_style == ControllerStyle::PlayStation) {
-            legend =
-                L"PlayStation: \u00d7=A Conferma \u00b7 \u25cb=B Indietro \u00b7 \u25b3=X \u00b7 \u25a1=Y\n"
-                L"Grilletti L2/R2=ZL/ZR \u00b7 Dorsali L1/R1=L/R";
+            legend = t.legend_ps;
         }
         canvas.draw_text(f_small, kColTextSec, {S(x + 18), S(y + 218), S(x + w - 16), S(y + h - 8)}, legend,
                          DT_LEFT | DT_WORDBREAK);
     }
 
     void paint_keyboard_card(int x, int y, int w, int h) {
+        const LauncherStrings& t = tr();
         draw_card(x, y, w, h);
-        draw_section_tag(x + 12, y + 10, w - 24, 24, L"TASTIERA (MODALIT\u00c0 DESKTOP)", kColYellow, kColInk);
+        draw_section_tag(x + 12, y + 10, w - 24, 24, t.sec_keyboard, kColYellow, kColInk);
 
-        struct KeyRow {
-            const wchar_t* keys;
-            const wchar_t* desc;
-            bool hi;
-        };
-        const KeyRow rows[] = {
-            {L"W A S D", L"Stick Sinistro (Movimento)", false},
-            {L"Frecce", L"Croce direzionale (D-Pad)", false},
-            {L"J  /  Invio", L"Pulsante A (Conferma)", true},
-            {L"K  /  Back", L"Pulsante B (Indietro / Para)", true},
-            {L"U  /  I", L"Pulsanti X / Y", false},
-            {L"Q  /  E", L"Dorsali L / R (Pugno SX / DX)", false},
-            {L"1  /  3", L"Grilletti ZL / ZR", false},
-            {L"Spazio / Tab", L"Pausa (+)  \u00b7  Select (-)", false},
-            {L"F1  \u00b7  Alt+Invio", L"Menu rapido  \u00b7  Schermo intero", true},
-        };
-
+        static constexpr bool kKeyHi[9] = {false, false, true, true, false, false, false, false, true};
         int ry = y + 42;
-        for (const auto& kr : rows) {
-            const Color kbg = kr.hi ? kColCyanDark : kColInset;
-            const Color kbd = kr.hi ? kColCyan : kColBorder;
-            const Color kfg = kr.hi ? kColCyan : kColYellow;
+        for (int i = 0; i < 9; ++i) {
+            const bool hi = kKeyHi[i];
+            const Color kbg = hi ? kColCyanDark : kColInset;
+            const Color kbd = hi ? kColCyan : kColBorder;
+            const Color kfg = hi ? kColCyan : kColYellow;
             canvas.draw_slanted_box(Sf(static_cast<float>(x + 16)), Sf(static_cast<float>(ry)), Sf(134.0f), Sf(21.0f),
                                     Sf(6.0f), kbg, Sf(1.2f), kbd);
-            canvas.draw_text(f_micro, kfg, {S(x + 22), S(ry), S(x + 144), S(ry + 21)}, kr.keys,
+            canvas.draw_text(f_micro, kfg, {S(x + 22), S(ry), S(x + 144), S(ry + 21)}, t.kb_keys[i],
                              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            canvas.draw_text(f_small, kColTextPri, {S(x + 160), S(ry), S(x + w - 14), S(ry + 21)}, kr.desc,
+            canvas.draw_text(f_small, kColTextPri, {S(x + 160), S(ry), S(x + w - 14), S(ry + 21)}, t.kb_descs[i],
                              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             ry += 25;
         }
     }
 
     void paint_tab_audio_controls() {
+        const LauncherStrings& t = tr();
         // Top Card: Audio WASAPI
         draw_card(24, 148, 872, 102);
-        draw_section_tag(38, 158, 250, 24, L"AUDIO WASAPI (48 KHZ)", kColYellow, kColInk);
-        const std::wstring def_info = L"Predefinito Windows: " + default_audio_name;
+        draw_section_tag(38, 158, 250, 24, t.sec_audio, kColYellow, kColInk);
+        const std::wstring def_info =
+            std::wstring(t.audio_win_default_prefix) +
+            (default_audio_name.empty() ? std::wstring(t.audio_no_active) : default_audio_name);
         canvas.draw_text(f_small, kColCyan, {S(304), S(160), S(880), S(182)}, def_info.c_str(),
                          DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-        canvas.draw_text(f_label, kColTextPri, {S(40), S(196), S(214), S(230)}, L"Dispositivo di uscita",
-                         DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        canvas.draw_text(f_label, kColTextPri, {S(40), S(196), S(214), S(230)}, t.lbl_audio_device,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         draw_dropdown_widget(kWidDropAudio, {222, 196, 514, 34, 0});
-        draw_slanted_button(kWidBtnRefreshAudio, {746, 196, 134, 34, 9}, L"AGGIORNA", nullptr, kColCyanDark,
+        draw_slanted_button(kWidBtnRefreshAudio, {746, 196, 134, 34, 9}, t.btn_refresh, nullptr, kColCyanDark,
                             Color{0x1B, 0x3D, 0x54, 0xFF}, Color{0x10, 0x26, 0x36, 0xFF}, kColCyan, kColYellow,
                             kColCyan, kColCyan, f_btn);
 
         // Middle strip: Controller / Icon Style selector
         draw_card(24, 260, 872, 50);
         canvas.draw_slanted_box(Sf(32.0f), Sf(268.0f), Sf(7.0f), Sf(34.0f), Sf(3.0f), kColMagenta, 0.0f, kColMagenta);
-        canvas.draw_text(f_label, kColTextPri, {S(48), S(268), S(218), S(302)}, L"Stile icone / Controller",
-                         DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        canvas.draw_text(f_label, kColTextPri, {S(48), S(268), S(218), S(302)}, t.lbl_controller_style,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         draw_dropdown_widget(kWidDropControllerStyle, {222, 268, 316, 34, 0});
-        canvas.draw_text(f_small, kColTextSec, {S(552), S(268), S(880), S(302)},
-                         L"Sincronizzato con arms_vr.ini e menu rapido F1.",
+        canvas.draw_text(f_small, kColTextSec, {S(552), S(268), S(880), S(302)}, t.controller_sync_note,
                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         // Bottom 2-column diagram cards
@@ -1248,18 +1249,19 @@ struct LauncherState {
     }
 
     void paint_bottom_bar() {
+        const LauncherStrings& t = tr();
         const int fy = 602;
         canvas.fill_solid_rect(0, S(fy), canvas.w, canvas.h, kColHeaderBg);
         canvas.fill_solid_rect(0, S(fy), S(660), S(fy + 2), kColBorder);
         canvas.fill_solid_rect(S(660), S(fy), canvas.w, S(fy + 2), kColYellow);
 
         // Ripristina Default
-        draw_slanted_button(kWidBtnReset, {24, 620, 186, 44, 12}, L"RIPRISTINA DEFAULT", nullptr, kColCard,
+        draw_slanted_button(kWidBtnReset, {24, 620, 186, 44, 12}, t.btn_reset, nullptr, kColCard,
                             kColMagentaDk, Color{0x28, 0x10, 0x1E, 0xFF}, Color{0x4E, 0x5A, 0x7E, 0xFF}, kColMagenta,
                             kColTextPri, kColTextSec, f_btn);
 
         // Salva (persists immediately to arms_vr.ini)
-        draw_slanted_button(kWidBtnSave, {220, 620, 118, 44, 12}, L"SALVA", nullptr, kColCyanDark,
+        draw_slanted_button(kWidBtnSave, {220, 620, 118, 44, 12}, t.btn_save, nullptr, kColCyanDark,
                             Color{0x1A, 0x42, 0x5C, 0xFF}, Color{0x0F, 0x26, 0x36, 0xFF}, kColCyan, kColYellow,
                             kColCyan, kColCyan, f_btn);
 
@@ -1273,12 +1275,12 @@ struct LauncherState {
         }
 
         // Secondary Desktop Launch
-        draw_slanted_button(kWidBtnLaunchDesktop, {530, 620, 128, 44, 12}, L"DESKTOP", L"16:9 FLAT", kColCard,
+        draw_slanted_button(kWidBtnLaunchDesktop, {530, 620, 128, 44, 12}, t.btn_desktop, t.btn_desktop_sub, kColCard,
                             kColCyanDark, kColInset, kColCyan, kColYellow, kColTextPri, kColCyan, f_btn);
 
         // Primary Hero CTA: ARMS Neon Yellow GIOCA (AVVIA VR)
-        const wchar_t* cta_sub = opts.openxr_compiled ? L"AVVIA VR  \u00b7  OPENXR" : L"AVVIA VR  (--VR)";
-        draw_slanted_button(kWidBtnLaunchVr, {668, 613, 228, 56, 15}, L"GIOCA", cta_sub, kColYellow, kColYellowHi,
+        const wchar_t* cta_sub = opts.openxr_compiled ? t.btn_play_sub_xr : t.btn_play_sub_novr;
+        draw_slanted_button(kWidBtnLaunchVr, {668, 613, 228, 56, 15}, t.btn_play, cta_sub, kColYellow, kColYellowHi,
                             kColYellowPr, kColInk, kColMagenta, kColInk, Color{0x28, 0x22, 0x00, 0xFF}, f_cta,
                             kColMagenta);
     }
@@ -1353,6 +1355,7 @@ struct LauncherState {
             case kWidSldVrFpHeight:
                 update_slider_from_mouse_x(id, px_x);
                 break;
+            case kWidDropLanguage:
             case kWidDropWinMode:
             case kWidDropResScale:
             case kWidDropAniso:
@@ -1369,16 +1372,18 @@ struct LauncherState {
                 break;
             case kWidBtnRefreshAudio:
                 refresh_audio_devices();
-                show_toast(L"AUDIO AGGIORNATO", kColCyan);
+                show_toast(tr().toast_audio_refreshed, kColCyan);
                 break;
             case kWidBtnReset:
                 result.settings = HostSettings{};
-                show_toast(L"DEFAULT RIPRISTINATI", kColYellow);
+                create_fonts();
+                if (hwnd) SetWindowTextW(hwnd, tr().window_title);
+                show_toast(tr().toast_reset, kColYellow);
                 break;
             case kWidBtnSave:
                 update_host_settings(result.settings, true);
                 audio::set_preferred_output_device(result.settings.audio_device_id);
-                show_toast(L"\u2713 SALVATO IN INI", kColCyan);
+                show_toast(tr().toast_saved, kColCyan);
                 break;
             case kWidBtnLaunchDesktop:
                 popup.close();
@@ -1729,7 +1734,7 @@ LRESULT CALLBACK launcher_wnd_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             const WidgetId hit = st->hit_test(px, py);
             if (hit == kWidSldVrFpHeight) {
                 st->result.settings.vr_fp_height = kEyeHeightDef;
-                st->show_toast(L"ALTEZZA = 1.43 m", kColYellow);
+                st->show_toast(st->tr().toast_height_reset, kColYellow);
                 return 0;
             }
             return 0;
@@ -1874,7 +1879,7 @@ LauncherResult run_launcher_dialog(const LauncherOptions& opts) {
     const int pos_x = wa.left + std::max<int>(0, ((wa.right - wa.left) - outer_w) / 2);
     const int pos_y = wa.top + std::max<int>(0, ((wa.bottom - wa.top) - outer_h) / 2);
 
-    st.hwnd = CreateWindowExW(ex_style, L"arms-vr-launcher", L"ARMS \u2014 PC VR Launcher", style, pos_x, pos_y,
+    st.hwnd = CreateWindowExW(ex_style, L"arms-vr-launcher", st.tr().window_title, style, pos_x, pos_y,
                               outer_w, outer_h, nullptr, nullptr, inst, &st);
     if (!st.hwnd) {
         st.destroy_fonts();
